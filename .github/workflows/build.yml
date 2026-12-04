@@ -26,30 +26,53 @@ jobs:
           distribution: "temurin"
           java-version: "17"
 
-      - name: Configure Pre-installed Android SDK & Platform 35
+      - name: Verify Android SDK & Platform 35
+        shell: bash
         run: |
           SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "Using Android SDK at: $SDK_DIR"
+
+          if [ ! -d "$SDK_DIR" ]; then
+            SDK_DIR="$HOME/android-sdk"
+            mkdir -p "$SDK_DIR"
+          elif [ ! -w "$SDK_DIR" ]; then
+            sudo chown -R "$(id -u):$(id -g)" "$SDK_DIR" || true
+          fi
+
           echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
 
-          SDKMANAGER="$(find "$SDK_DIR/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
-          if [ -z "$SDKMANAGER" ]; then
-            mkdir -p "$SDK_DIR/cmdline-tools"
-            curl -sSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o /tmp/cmdline-tools.zip
-            unzip -q /tmp/cmdline-tools.zip -d /tmp/cmdline-extract
-            rm -rf "$SDK_DIR/cmdline-tools/latest"
-            mv /tmp/cmdline-extract/cmdline-tools "$SDK_DIR/cmdline-tools/latest"
-            rm -f /tmp/cmdline-tools.zip
-            SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+          echo "Installed platforms:"
+          ls -la "$SDK_DIR/platforms" 2>/dev/null || true
+          echo "Installed build-tools:"
+          ls -la "$SDK_DIR/build-tools" 2>/dev/null || true
+
+          if [ ! -d "$SDK_DIR/platforms/android-35" ] || [ ! -d "$SDK_DIR/build-tools/35.0.0" ] || [ ! -d "$SDK_DIR/licenses" ]; then
+            SDKMANAGER=""
+            if [ -d "$SDK_DIR/cmdline-tools" ]; then
+              SDKMANAGER="$(find "$SDK_DIR/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
+            fi
+            if [ -z "$SDKMANAGER" ]; then
+              mkdir -p "$SDK_DIR/cmdline-tools"
+              curl -sSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o /tmp/cmdline-tools.zip
+              unzip -q /tmp/cmdline-tools.zip -d /tmp/cmdline-extract
+              rm -rf "$SDK_DIR/cmdline-tools/latest"
+              mv /tmp/cmdline-extract/cmdline-tools "$SDK_DIR/cmdline-tools/latest"
+              rm -rf /tmp/cmdline-tools.zip /tmp/cmdline-extract
+              SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+            fi
+
+            echo "Using sdkmanager at: $SDKMANAGER"
+            set +o pipefail
+            yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses > /dev/null 2>&1 || true
+            set -o pipefail
+            "$SDKMANAGER" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          else
+            echo "Android Platform 35, Build Tools 35.0.0, and licenses are already installed."
           fi
 
-          chmod +x "$SDKMANAGER"
-          set +o pipefail
-          yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses > /dev/null 2>&1 || true
-          set -o pipefail
-          "$SDKMANAGER" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
-
       - name: Prepare keystore and public Gradle/Maven configuration
+        shell: bash
         run: |
           # 1. Generate debug.keystore (gitignored in repo) so APK signing succeeds
           if [ ! -f debug.keystore ]; then
@@ -291,6 +314,7 @@ jobs:
           gradle-version: "8.11.1"
 
       - name: Compile Signed Debug APK
+        shell: bash
         run: |
           gradle :app:assembleDebug --no-daemon --no-configuration-cache --stacktrace
           cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/MedGlass-Rx.apk
