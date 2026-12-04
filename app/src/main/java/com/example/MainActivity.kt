@@ -1,12 +1,14 @@
 package com.example
 
 import android.content.Intent
+import android.graphics.Bitmap
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -33,6 +35,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -41,14 +46,19 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.PrescriptionPdfPrinter
+import com.example.data.ServerlessQrAndFileSync
 import com.example.model.AppSection
 import com.example.model.DatabaseExportFormat
 import com.example.model.DatabaseScope
 import com.example.model.MenuDockSide
+import com.example.ui.components.MenuColumnResourceDonutsOverlay
 import com.example.ui.components.MovableSwipeableVerticalMenuBar
 import com.example.ui.components.ObsidianPageBackdrop
 import com.example.ui.components.PrescriptionPrintPreviewDialog
+import com.example.ui.components.QrDeltaSyncDialog
 import com.example.ui.components.RawDatabaseEditorDialog
+import com.example.ui.components.SemiCircularRadialNavigationOverlay
+import com.example.ui.components.SemiCircularRadialOverlayState
 import com.example.ui.screens.DrugsScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.RecordsScreen
@@ -92,8 +102,11 @@ fun MedGlassApp(
     var pendingImportScope by remember { mutableStateOf(DatabaseScope.ALL_VAULT) }
     var pendingExportPayload by remember { mutableStateOf("") }
     var pendingExportScope by remember { mutableStateOf(DatabaseScope.ALL_VAULT) }
+    var pendingQrBitmapToSave by remember { mutableStateOf<Bitmap?>(null) }
+    var radialOverlayState by remember { mutableStateOf(SemiCircularRadialOverlayState()) }
+    var containerRootOffset by remember { mutableStateOf(Offset.Zero) }
 
-    // Load client vault from local internal storage once on startup
+    // Load client vault from local internal storage once on startup & start serverless P2P sync node
     LaunchedEffect(Unit) {
         viewModel.initializeClientVaultIfNeeded(context)
     }
@@ -192,6 +205,51 @@ fun MedGlassApp(
         }
     }
 
+    // Zero-permission SAF Launcher to link an existing local shared .JSON vault file for auto-sync
+    val linkExistingVaultFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.bindExistingLinkedVaultFileUri(context, uri)
+        }
+    }
+
+    // Zero-permission SAF Launcher to create and bind a new local shared .JSON vault file for auto-sync
+    val createLinkedVaultFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.bindCreatedLinkedVaultFileUri(context, uri)
+        }
+    }
+
+    // Zero-permission Android Photo Picker to decode a QR Delta PNG image from another device
+    val pickQrImageLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.decodeAndMergeQrImageUri(context, uri)
+        }
+    }
+
+    // Zero-permission SAF Launcher to save the generated QR Delta Matrix as a .PNG image
+    val saveQrPngLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("image/png")
+    ) { uri ->
+        val bmp = pendingQrBitmapToSave
+        if (uri != null && bmp != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+                }
+            }.onSuccess {
+                viewModel.postStatusMessage("Saved Offline QR Delta Matrix (.PNG)")
+            }.onFailure { err ->
+                viewModel.postStatusMessage("QR PNG save failed: ${err.message ?: "Write error"}")
+            }
+        }
+    }
+
     val launchImportFile: (DatabaseScope) -> Unit = { scope ->
         pendingImportScope = scope
         viewModel.setSelectedDatabaseScope(scope)
@@ -261,6 +319,9 @@ fun MedGlassApp(
             modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
+                .onGloballyPositioned { coords ->
+                    containerRootOffset = coords.positionInRoot()
+                }
         ) {
             val containerWidthPx = with(density) { maxWidth.toPx() }
             val containerHeightPx = with(density) { maxHeight.toPx() }
@@ -363,6 +424,43 @@ fun MedGlassApp(
                         recordsCount = uiState.patientRecords.size,
                         drugsCount = uiState.drugDirectory.size,
                         symptomsDxCount = uiState.symptomsDxDatabase.size,
+                        activeSyncChannel = uiState.activeSyncChannel,
+                        isLanSyncActive = uiState.isLanP2pSyncActive,
+                        autoSyncDiscoveredPeers = uiState.autoSyncDiscoveredPeers,
+                        localDeviceName = uiState.localDeviceName,
+                        localNodeEndpoint = uiState.localNodeEndpoint,
+                        discoveredPeers = uiState.discoveredPeers,
+                        manualPeerIp = uiState.manualPeerIp,
+                        isSyncInProgress = uiState.isSyncInProgress,
+                        lastSyncSummary = uiState.lastSyncSummary,
+                        linkedVaultFileName = uiState.linkedVaultFileName,
+                        isVaultFileLinked = uiState.isVaultFileLinked,
+                        linkedFileAutoSync = uiState.linkedFileAutoSync,
+                        selectedQrScope = uiState.selectedQrDeltaScope,
+                        onSelectSyncChannel = viewModel::setActiveSyncChannel,
+                        onToggleLanSyncActive = { enabled -> viewModel.setLanP2pSyncActive(enabled, context) },
+                        onToggleAutoSyncPeers = viewModel::setAutoSyncDiscoveredPeers,
+                        onBroadcastBeaconNow = { viewModel.broadcastLanDiscoveryNow(context) },
+                        onSyncWithPeer = { peer -> viewModel.syncWithDiscoveredPeer(peer, context) },
+                        onManualPeerIpChange = viewModel::setManualPeerIp,
+                        onSyncWithManualIp = { viewModel.syncWithManualPeerIp(context) },
+                        onLinkExistingVaultFile = {
+                            linkExistingVaultFileLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                        },
+                        onCreateNewLinkedVaultFile = {
+                            createLinkedVaultFileLauncher.launch("medglass_shared_vault.json")
+                        },
+                        onUnlinkVaultFile = { viewModel.unlinkVaultFile(context) },
+                        onToggleLinkedFileAutoSync = { enabled -> viewModel.setLinkedFileAutoSync(context, enabled) },
+                        onPullAndMergeLinkedFileNow = { viewModel.pullAndSmartMergeFromLinkedFile(context) },
+                        onPushToLinkedFileNow = { viewModel.pushCurrentVaultToLinkedFile(context) },
+                        onSelectQrScope = viewModel::setSelectedQrDeltaScope,
+                        onOpenQrDeltaModal = viewModel::openQrDeltaDialog,
+                        onImportQrFromImageFile = {
+                            pickQrImageLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
                         onSetDarkMode = viewModel::setDarkMode,
                         onSetTemperatureUnit = viewModel::setTemperatureUnit,
                         onSetPrintPageSize = viewModel::setPrintPageSize,
@@ -398,6 +496,15 @@ fun MedGlassApp(
                 AppSection.HOME -> DatabaseScope.ALL_VAULT
             }
 
+            // Hold-and-Drag Semi-Circular 5-Wedge Radial Navigation Dial & Double-Tap Reposition HUD
+            SemiCircularRadialNavigationOverlay(
+                overlayState = radialOverlayState,
+                currentSection = uiState.currentSection,
+                containerRootOffset = containerRootOffset,
+                containerWidthPx = containerWidthPx,
+                containerHeightPx = containerHeightPx
+            )
+
             MovableSwipeableVerticalMenuBar(
                 currentSection = uiState.currentSection,
                 menuPosition = uiState.menuBarPosition,
@@ -415,10 +522,12 @@ fun MedGlassApp(
                     AppSection.SYMPTOMS_DX -> uiState.symptomsDxSearchVisible
                     else -> false
                 },
+                onSelectSection = viewModel::selectSection,
                 onSwipeUpNext = viewModel::cycleNextSection,
                 onSwipeDownPrevious = viewModel::cyclePreviousSection,
                 onUpdateMenuPosition = viewModel::updateMenuBarPosition,
                 onToggleDockSide = viewModel::toggleMenuDockSide,
+                onRadialOverlayStateChanged = { radialOverlayState = it },
                 onEditClicked = {
                     when (uiState.currentSection) {
                         AppSection.HOME -> viewModel.clearPrescriptionForm()
@@ -448,6 +557,12 @@ fun MedGlassApp(
                 modifier = Modifier
                     .align(BiasAlignment(horizontalBias, verticalBias))
                     .padding(horizontal = 4.dp)
+            )
+
+            // 2 Tiny Muted Real-Time Resource Donuts (CPU Power & RAM Usage)
+            // Always shown in the same menubar column at the extreme edges of the screen based on menubar position
+            MenuColumnResourceDonutsOverlay(
+                menuPosition = uiState.menuBarPosition
             )
 
             // Instant Obsidian Status Notification Pill
@@ -512,6 +627,46 @@ fun MedGlassApp(
                 )
             }
 
+            // Offline QR Code Delta Payload Transfer Modal
+            if (uiState.isQrDeltaDialogOpen) {
+                val deltaToken = remember(
+                    uiState.selectedQrDeltaScope,
+                    uiState.patientRecords,
+                    uiState.drugDirectory,
+                    uiState.symptomsDxDatabase,
+                    uiState.clinicProfile
+                ) {
+                    viewModel.buildCurrentQrDeltaToken()
+                }
+                val qrBitmap = remember(deltaToken) {
+                    ServerlessQrAndFileSync.encodeDeltaToQrBitmap(deltaToken)
+                }
+
+                QrDeltaSyncDialog(
+                    selectedScope = uiState.selectedQrDeltaScope,
+                    deltaToken = deltaToken,
+                    qrBitmap = qrBitmap,
+                    onSelectScope = viewModel::setSelectedQrDeltaScope,
+                    onSaveQrPngClicked = {
+                        pendingQrBitmapToSave = qrBitmap
+                        val fileName = "medglass_qr_delta_${uiState.selectedQrDeltaScope.name.lowercase()}.png"
+                        saveQrPngLauncher.launch(fileName)
+                    },
+                    onScanQrImageClicked = {
+                        pickQrImageLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    onApplyIncomingToken = { incomingToken ->
+                        viewModel.applyIncomingQrDeltaToken(incomingToken, context)
+                    },
+                    onCopyTokenSuccess = {
+                        viewModel.postStatusMessage("Copied QR Delta Sync Token (${deltaToken.length} chars)")
+                    },
+                    onDismiss = viewModel::closeQrDeltaDialog
+                )
+            }
+
             // Raw Database JSON/CSV Inspector & Direct Paste Import Dialog
             if (uiState.isRawDatabaseDialogOpen) {
                 RawDatabaseEditorDialog(
@@ -539,4 +694,5 @@ fun MedGlassApp(
         }
     }
 }
+
 

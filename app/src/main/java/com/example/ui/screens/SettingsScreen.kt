@@ -1,9 +1,12 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,8 +23,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.LocalHospital
 import androidx.compose.material.icons.filled.OpenWith
@@ -44,7 +47,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -55,14 +63,19 @@ import com.example.model.ClinicProfile
 import com.example.model.DatabaseExportFormat
 import com.example.model.DatabaseImportMode
 import com.example.model.DatabaseScope
+import com.example.model.DiscoveredSyncPeer
 import com.example.model.MenuBarPosition
 import com.example.model.MenuDockSide
 import com.example.model.ObsidianAccentPreset
+import com.example.model.ObsidianBaseTheme
 import com.example.model.ObsidianThemeConfig
 import com.example.model.PrescriptionPageSize
+import com.example.model.QrDeltaScope
+import com.example.model.ServerlessSyncChannel
 import com.example.model.TemperatureUnit
 import com.example.ui.components.ClientDatabaseManagerCard
 import com.example.ui.components.ObsidianBlockContainer
+import com.example.ui.components.ServerlessSyncStudioCard
 import com.example.ui.components.rememberResponsiveMenuPadding
 import com.example.ui.components.tabIcon
 import com.example.ui.theme.JetBrainsMonoFamily
@@ -86,6 +99,36 @@ fun SettingsScreen(
     recordsCount: Int,
     drugsCount: Int,
     symptomsDxCount: Int,
+    // Serverless Multi-Device Sync Props
+    activeSyncChannel: ServerlessSyncChannel,
+    isLanSyncActive: Boolean,
+    autoSyncDiscoveredPeers: Boolean,
+    localDeviceName: String,
+    localNodeEndpoint: String,
+    discoveredPeers: List<DiscoveredSyncPeer>,
+    manualPeerIp: String,
+    isSyncInProgress: Boolean,
+    lastSyncSummary: String,
+    linkedVaultFileName: String,
+    isVaultFileLinked: Boolean,
+    linkedFileAutoSync: Boolean,
+    selectedQrScope: QrDeltaScope,
+    onSelectSyncChannel: (ServerlessSyncChannel) -> Unit,
+    onToggleLanSyncActive: (Boolean) -> Unit,
+    onToggleAutoSyncPeers: (Boolean) -> Unit,
+    onBroadcastBeaconNow: () -> Unit,
+    onSyncWithPeer: (DiscoveredSyncPeer) -> Unit,
+    onManualPeerIpChange: (String) -> Unit,
+    onSyncWithManualIp: () -> Unit,
+    onLinkExistingVaultFile: () -> Unit,
+    onCreateNewLinkedVaultFile: () -> Unit,
+    onUnlinkVaultFile: () -> Unit,
+    onToggleLinkedFileAutoSync: (Boolean) -> Unit,
+    onPullAndMergeLinkedFileNow: () -> Unit,
+    onPushToLinkedFileNow: () -> Unit,
+    onSelectQrScope: (QrDeltaScope) -> Unit,
+    onOpenQrDeltaModal: () -> Unit,
+    onImportQrFromImageFile: () -> Unit,
     onSetDarkMode: (Boolean) -> Unit,
     onSetTemperatureUnit: (TemperatureUnit) -> Unit,
     onSetPrintPageSize: (PrescriptionPageSize) -> Unit,
@@ -111,45 +154,39 @@ fun SettingsScreen(
     val scrollState = rememberScrollState()
     val (startPad, endPad) = rememberResponsiveMenuPadding(menuPosition.dockSide)
 
+    val activeBaseTheme = when (obsidianConfig.baseTheme) {
+        ObsidianBaseTheme.SOURCE_TEMPLATE -> ObsidianBaseTheme.SOURCE_TEMPLATE
+        ObsidianBaseTheme.SEPIA -> ObsidianBaseTheme.SEPIA
+        ObsidianBaseTheme.DARK, ObsidianBaseTheme.LIGHT -> {
+            if (isDarkMode) ObsidianBaseTheme.DARK else ObsidianBaseTheme.LIGHT
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(scrollState)
             .padding(start = startPad, end = endPad, top = 10.dp, bottom = 18.dp)
             .testTag("settings_screen"),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Framed Obsidian Header Title "Vault Settings"
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        // Minimal Page Title
+        Surface(
+            shape = RoundedCornerShape(6.dp),
+            color = obsidian.blockSurface,
+            border = BorderStroke(1.dp, obsidian.borderColor)
         ) {
-            Surface(
-                shape = RoundedCornerShape(6.dp),
-                color = obsidian.blockSurface,
-                border = BorderStroke(1.dp, obsidian.borderColor)
-            ) {
-                Text(
-                    text = "Vault Settings",
-                    fontFamily = SpaceGroteskFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 20.sp,
-                    color = obsidian.inkPrimary,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
-                )
-            }
-
             Text(
-                text = "OBSIDIAN PAGE THEME",
-                fontFamily = JetBrainsMonoFamily,
-                fontSize = 11.sp,
-                color = obsidian.accentColor,
-                fontWeight = FontWeight.Bold
+                text = "Settings",
+                fontFamily = SpaceGroteskFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 19.sp,
+                color = obsidian.inkPrimary,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
             )
         }
 
-        // CARD 1: CLINICAL VITALS & TEMPERATURE UNIT SELECTOR
+        // CARD 1: THEMES (Eye-Friendly Palettes: Dark, Light, Original, Warm)
         ObsidianBlockContainer(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(8.dp),
@@ -158,8 +195,276 @@ fun SettingsScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(16.dp),
+                    .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(obsidian.accentSoftBg),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Palette,
+                                contentDescription = null,
+                                tint = obsidian.accentColor,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Text(
+                            text = "Themes",
+                            fontFamily = SpaceGroteskFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 17.sp,
+                            color = obsidian.inkPrimary
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = onResetObsidianTheme,
+                        shape = RoundedCornerShape(6.dp),
+                        border = BorderStroke(1.dp, obsidian.borderColor)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Refresh,
+                            contentDescription = "Reset",
+                            tint = obsidian.inkPrimary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Reset",
+                            fontSize = 11.sp,
+                            color = obsidian.inkPrimary
+                        )
+                    }
+                }
+
+                // 2x2 Grid of Eye-Friendly Theme Cards: Dark, Light, Original, Warm
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ObsidianModeCard(
+                            title = "Dark",
+                            icon = Icons.Filled.DarkMode,
+                            selected = activeBaseTheme == ObsidianBaseTheme.DARK,
+                            bgColor = Color(0xFF21262D),
+                            textColor = Color(0xFFD5DCE2),
+                            accentColor = obsidian.accentColor,
+                            onClick = {
+                                onSetDarkMode(true)
+                                onUpdateObsidianTheme { it.copy(baseTheme = ObsidianBaseTheme.DARK) }
+                            },
+                            testTag = "select_dark_mode_card",
+                            modifier = Modifier.weight(1f)
+                        )
+
+                        ObsidianModeCard(
+                            title = "Light",
+                            icon = Icons.Filled.LightMode,
+                            selected = activeBaseTheme == ObsidianBaseTheme.LIGHT,
+                            bgColor = Color(0xFFEFECE4),
+                            textColor = Color(0xFF2C3230),
+                            accentColor = obsidian.accentColor,
+                            onClick = {
+                                onSetDarkMode(false)
+                                onUpdateObsidianTheme { it.copy(baseTheme = ObsidianBaseTheme.LIGHT) }
+                            },
+                            testTag = "select_light_mode_card",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ObsidianModeCard(
+                            title = "Original",
+                            icon = Icons.Filled.AutoAwesome,
+                            selected = activeBaseTheme == ObsidianBaseTheme.SOURCE_TEMPLATE,
+                            bgColor = Color(0xFF1C2C33),
+                            textColor = Color(0xFFD3E2E6),
+                            accentColor = Color(0xFF5CA8AF),
+                            onClick = {
+                                onSetDarkMode(true)
+                                onUpdateObsidianTheme {
+                                    it.copy(
+                                        baseTheme = ObsidianBaseTheme.SOURCE_TEMPLATE,
+                                        accentPreset = ObsidianAccentPreset.TEMPLATE_CYAN
+                                    )
+                                }
+                            },
+                            testTag = "select_template_mode_card",
+                            modifier = Modifier.weight(1f)
+                        )
+
+                        ObsidianModeCard(
+                            title = "Warm",
+                            icon = Icons.Filled.LightMode,
+                            selected = activeBaseTheme == ObsidianBaseTheme.SEPIA,
+                            bgColor = Color(0xFFEAE2D3),
+                            textColor = Color(0xFF362E24),
+                            accentColor = Color(0xFF8F6524),
+                            onClick = {
+                                onSetDarkMode(false)
+                                onUpdateObsidianTheme {
+                                    it.copy(
+                                        baseTheme = ObsidianBaseTheme.SEPIA,
+                                        accentPreset = ObsidianAccentPreset.AMBER_GOLD
+                                    )
+                                }
+                            },
+                            testTag = "select_sepia_mode_card",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                // Accent Swatches
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val isDarkPalette = activeBaseTheme.isDarkPalette
+                    ObsidianAccentPreset.entries.forEach { preset ->
+                        val selected = obsidianConfig.accentPreset == preset
+                        val swatch = Color(if (isDarkPalette) preset.darkAccentHex else preset.lightAccentHex)
+                        Surface(
+                            onClick = { onUpdateObsidianTheme { it.copy(accentPreset = preset) } },
+                            shape = RoundedCornerShape(6.dp),
+                            color = if (selected) obsidian.accentSoftBg else obsidian.pageBackground,
+                            border = BorderStroke(
+                                width = if (selected) 1.5.dp else 1.dp,
+                                color = if (selected) swatch else obsidian.borderColor
+                            ),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(vertical = 8.dp, horizontal = 2.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .clip(CircleShape)
+                                        .background(swatch)
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = preset.label,
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 10.sp,
+                                    color = obsidian.inkPrimary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(thickness = 1.dp, color = obsidian.borderColor)
+
+                // Clean Single-Line Toggles
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Dark Mode",
+                        fontFamily = PlusJakartaSansFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
+                        color = obsidian.inkPrimary
+                    )
+                    Switch(
+                        checked = isDarkMode,
+                        onCheckedChange = onSetDarkMode,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = obsidian.onAccentColor,
+                            checkedTrackColor = obsidian.accentColor
+                        ),
+                        modifier = Modifier.testTag("settings_dark_mode_switch")
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "High-Contrast Borders",
+                        fontFamily = PlusJakartaSansFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
+                        color = obsidian.inkPrimary
+                    )
+                    Switch(
+                        checked = obsidianConfig.highContrastBorders,
+                        onCheckedChange = { enabled ->
+                            onUpdateObsidianTheme { it.copy(highContrastBorders = enabled) }
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = obsidian.onAccentColor,
+                            checkedTrackColor = obsidian.accentColor
+                        )
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Ruled Pad Lines",
+                        fontFamily = PlusJakartaSansFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
+                        color = obsidian.inkPrimary
+                    )
+                    Switch(
+                        checked = showGridLinesOnPad,
+                        onCheckedChange = onToggleGridLinesOnPad,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = obsidian.onAccentColor,
+                            checkedTrackColor = obsidian.accentColor
+                        ),
+                        modifier = Modifier.testTag("ruled_pad_switch")
+                    )
+                }
+            }
+        }
+
+        // CARD 2: TEMPERATURE UNIT
+        ObsidianBlockContainer(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(8.dp),
+            elevated = false
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -167,7 +472,7 @@ fun SettingsScreen(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(34.dp)
                             .clip(RoundedCornerShape(6.dp))
                             .background(obsidian.accentSoftBg),
                         contentAlignment = Alignment.Center
@@ -176,27 +481,18 @@ fun SettingsScreen(
                             imageVector = Icons.Filled.Thermostat,
                             contentDescription = null,
                             tint = obsidian.accentColor,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
-                    Column {
-                        Text(
-                            text = "Clinical Vitals & Temperature Unit",
-                            fontFamily = SpaceGroteskFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp,
-                            color = obsidian.inkPrimary
-                        )
-                        Text(
-                            text = "Select permanent temperature unit for the Home Pad & Records",
-                            fontFamily = PlusJakartaSansFamily,
-                            fontSize = 11.sp,
-                            color = obsidian.inkSecondary
-                        )
-                    }
+                    Text(
+                        text = "Temperature Unit",
+                        fontFamily = SpaceGroteskFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                        color = obsidian.inkPrimary
+                    )
                 }
 
-                // Temperature Unit Selector Pills (°F vs °C)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -215,49 +511,22 @@ fun SettingsScreen(
                                 .weight(1f)
                                 .testTag("select_temp_unit_${unit.name.lowercase()}")
                         ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
+                            Text(
+                                text = unit.displayName,
+                                fontFamily = SpaceGroteskFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = if (selected) obsidian.onAccentColor else obsidian.inkPrimary,
+                                textAlign = TextAlign.Center,
                                 modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp)
-                            ) {
-                                Text(
-                                    text = unit.symbol,
-                                    fontFamily = JetBrainsMonoFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 16.sp,
-                                    color = if (selected) obsidian.onAccentColor else obsidian.inkPrimary
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = unit.displayName,
-                                    fontFamily = PlusJakartaSansFamily,
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = 11.sp,
-                                    color = if (selected) obsidian.onAccentColor.copy(alpha = 0.9f) else obsidian.inkSecondary
-                                )
-                            }
+                            )
                         }
                     }
-                }
-
-                // Permanent Units Reference Summary
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = obsidian.pageBackground,
-                    border = BorderStroke(1.dp, obsidian.borderColor),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "Permanent Vitals Units: Age (yrs) • Weight (kg) • BP (mmHg) • HR (bpm) • Temp (${temperatureUnit.symbol}) • SpO2 (%)",
-                        fontFamily = JetBrainsMonoFamily,
-                        fontSize = 10.sp,
-                        color = obsidian.inkSecondary,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
-                    )
                 }
             }
         }
 
-        // CARD 1B: PRESCRIPTION PRINT & PDF PAGE SIZE SETTINGS
+        // CARD 3: PRINT PAGE SIZE
         ObsidianBlockContainer(
             modifier = Modifier
                 .fillMaxWidth()
@@ -268,8 +537,8 @@ fun SettingsScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -278,12 +547,11 @@ fun SettingsScreen(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.weight(1f)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(34.dp)
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(obsidian.accentSoftBg),
                             contentAlignment = Alignment.Center
@@ -292,24 +560,16 @@ fun SettingsScreen(
                                 imageVector = Icons.Filled.Print,
                                 contentDescription = null,
                                 tint = obsidian.accentColor,
-                                modifier = Modifier.size(19.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
-                        Column {
-                            Text(
-                                text = "Prescription Print & PDF Page Size",
-                                fontFamily = SpaceGroteskFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp,
-                                color = obsidian.inkPrimary
-                            )
-                            Text(
-                                text = "Choose paper format for PDF export & system printing",
-                                fontFamily = PlusJakartaSansFamily,
-                                fontSize = 11.sp,
-                                color = obsidian.inkSecondary
-                            )
-                        }
+                        Text(
+                            text = "Print Page Size",
+                            fontFamily = SpaceGroteskFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                            color = obsidian.inkPrimary
+                        )
                     }
 
                     OutlinedButton(
@@ -320,7 +580,7 @@ fun SettingsScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Print,
-                            contentDescription = "Print Preview",
+                            contentDescription = "Preview PDF",
                             tint = obsidian.accentColor,
                             modifier = Modifier.size(14.dp)
                         )
@@ -335,71 +595,40 @@ fun SettingsScreen(
                     }
                 }
 
-                // 2x2 Grid of Page Size Options (A4, A5, US Letter, B5)
-                val rows = PrescriptionPageSize.entries.chunked(2)
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    rows.forEach { rowItems ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    PrescriptionPageSize.entries.forEach { sizeOption ->
+                        val selected = sizeOption == printPageSize
+                        Surface(
+                            onClick = { onSetPrintPageSize(sizeOption) },
+                            shape = RoundedCornerShape(6.dp),
+                            color = if (selected) obsidian.accentColor else obsidian.elevatedSurface,
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (selected) obsidian.accentColor else obsidian.borderColor
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("select_page_size_${sizeOption.name.lowercase()}")
                         ) {
-                            rowItems.forEach { sizeOption ->
-                                val selected = sizeOption == printPageSize
-                                Surface(
-                                    onClick = { onSetPrintPageSize(sizeOption) },
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = if (selected) obsidian.accentColor else obsidian.elevatedSurface,
-                                    border = BorderStroke(
-                                        width = 1.dp,
-                                        color = if (selected) obsidian.accentColor else obsidian.borderColor
-                                    ),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("select_page_size_${sizeOption.name.lowercase()}")
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                                    ) {
-                                        Text(
-                                            text = sizeOption.shortTitle,
-                                            fontFamily = JetBrainsMonoFamily,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 14.sp,
-                                            color = if (selected) obsidian.onAccentColor else obsidian.inkPrimary
-                                        )
-                                        Text(
-                                            text = sizeOption.dimensionsLabel,
-                                            fontFamily = PlusJakartaSansFamily,
-                                            fontSize = 10.sp,
-                                            color = if (selected) obsidian.onAccentColor.copy(alpha = 0.9f) else obsidian.inkSecondary,
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                            }
+                            Text(
+                                text = sizeOption.shortTitle,
+                                fontFamily = JetBrainsMonoFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = if (selected) obsidian.onAccentColor else obsidian.inkPrimary,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp)
+                            )
                         }
                     }
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = obsidian.pageBackground,
-                    border = BorderStroke(1.dp, obsidian.borderColor),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "Print Format Order: Hospital Header (Name, Address, Contact) → Patient Details (Excludes Phone & Address) → C/o → Dx → Rx → Labs → Seal & Doctor",
-                        fontFamily = JetBrainsMonoFamily,
-                        fontSize = 10.sp,
-                        color = obsidian.inkSecondary,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
-                    )
                 }
             }
         }
 
-        // CARD 2: OBSIDIAN PAGE & VAULT APPEARANCE
+        // CARD 4: MENU BAR POSITION
         ObsidianBlockContainer(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(8.dp),
@@ -408,8 +637,8 @@ fun SettingsScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -418,375 +647,167 @@ fun SettingsScreen(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.weight(1f)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(34.dp)
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(obsidian.accentSoftBg),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.Palette,
+                                imageVector = Icons.Filled.OpenWith,
                                 contentDescription = null,
                                 tint = obsidian.accentColor,
-                                modifier = Modifier.size(19.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
-                        Column {
-                            Text(
-                                text = "Obsidian Page Theme",
-                                fontFamily = SpaceGroteskFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 17.sp,
-                                color = obsidian.inkPrimary
-                            )
-                            Text(
-                                text = "Flat distraction-free markdown page & vault color scheme",
-                                fontFamily = PlusJakartaSansFamily,
-                                fontSize = 11.sp,
-                                color = obsidian.inkSecondary
-                            )
-                        }
-                    }
-
-                    OutlinedButton(
-                        onClick = onResetObsidianTheme,
-                        shape = RoundedCornerShape(6.dp),
-                        border = BorderStroke(1.dp, obsidian.borderColor)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Refresh,
-                            contentDescription = "Reset Theme",
-                            tint = obsidian.inkPrimary,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = "Reset",
-                            fontSize = 11.sp,
-                            color = obsidian.inkPrimary
-                        )
-                    }
-                }
-
-                // Dual Obsidian Base Color Scheme Cards (Obsidian Dark vs Paper Light)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    ObsidianModeCard(
-                        title = "Obsidian Dark",
-                        subtitle = "#1E1E1E Matte Vault",
-                        icon = Icons.Filled.DarkMode,
-                        selected = isDarkMode,
-                        bgColor = Color(0xFF1E1E1E),
-                        textColor = Color(0xFFDCDCDC),
-                        accentColor = obsidian.accentColor,
-                        onClick = { onSetDarkMode(true) },
-                        testTag = "select_dark_mode_card",
-                        modifier = Modifier.weight(1f)
-                    )
-
-                    ObsidianModeCard(
-                        title = "Obsidian Light",
-                        subtitle = "#FBFBF9 Warm Paper",
-                        icon = Icons.Filled.LightMode,
-                        selected = !isDarkMode,
-                        bgColor = Color(0xFFFBFBF9),
-                        textColor = Color(0xFF1E1E1E),
-                        accentColor = obsidian.accentColor,
-                        onClick = { onSetDarkMode(false) },
-                        testTag = "select_light_mode_card",
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                // Master Dark Mode Switch
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text(
-                            text = "Dark Page Color Scheme",
-                            fontFamily = PlusJakartaSansFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.sp,
-                            color = obsidian.inkPrimary
-                        )
-                        Text(
-                            text = if (isDarkMode) "Active: Obsidian Dark (#1E1E1E)" else "Active: Obsidian Light (#FBFBF9)",
-                            fontFamily = JetBrainsMonoFamily,
-                            fontSize = 11.sp,
-                            color = obsidian.inkSecondary
-                        )
-                    }
-                    Switch(
-                        checked = isDarkMode,
-                        onCheckedChange = onSetDarkMode,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = obsidian.onAccentColor,
-                            checkedTrackColor = obsidian.accentColor
-                        ),
-                        modifier = Modifier.testTag("settings_dark_mode_switch")
-                    )
-                }
-
-                HorizontalDivider(thickness = 1.dp, color = obsidian.borderColor)
-
-                // Obsidian Accent Color Picker
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "Vault Accent Color",
-                        fontFamily = PlusJakartaSansFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp,
-                        color = obsidian.inkPrimary
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        ObsidianAccentPreset.entries.forEach { preset ->
-                            val selected = obsidianConfig.accentPreset == preset
-                            val swatch = Color(if (isDarkMode) preset.darkAccentHex else preset.lightAccentHex)
-                            Surface(
-                                onClick = { onUpdateObsidianTheme { it.copy(accentPreset = preset) } },
-                                shape = RoundedCornerShape(6.dp),
-                                color = if (selected) obsidian.accentSoftBg else obsidian.pageBackground,
-                                border = BorderStroke(
-                                    width = if (selected) 1.5.dp else 1.dp,
-                                    color = if (selected) swatch else obsidian.borderColor
-                                ),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(16.dp)
-                                            .clip(CircleShape)
-                                            .background(swatch)
-                                    )
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = preset.label.substringAfter(" "),
-                                        fontFamily = JetBrainsMonoFamily,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 10.sp,
-                                        color = obsidian.inkPrimary,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                HorizontalDivider(thickness = 1.dp, color = obsidian.borderColor)
-
-                // Frontmatter Header Toggle
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Show Frontmatter Properties Header",
-                            fontFamily = PlusJakartaSansFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 13.sp,
-                            color = obsidian.inkPrimary
-                        )
-                        Text(
-                            text = "Display 'PROPERTIES • PATIENT VITALS' metadata header on Home page",
-                            fontFamily = PlusJakartaSansFamily,
-                            fontSize = 11.sp,
-                            color = obsidian.inkSecondary
-                        )
-                    }
-                    Switch(
-                        checked = obsidianConfig.showFrontmatterHeader,
-                        onCheckedChange = { enabled ->
-                            onUpdateObsidianTheme { it.copy(showFrontmatterHeader = enabled) }
-                        },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = obsidian.onAccentColor,
-                            checkedTrackColor = obsidian.accentColor
-                        )
-                    )
-                }
-
-                // High Contrast Structural Borders Toggle
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "High-Contrast Page Borders",
-                            fontFamily = PlusJakartaSansFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 13.sp,
-                            color = obsidian.inkPrimary
-                        )
-                        Text(
-                            text = "Sharpen 1dp structural divider lines across blocks and tables",
-                            fontFamily = PlusJakartaSansFamily,
-                            fontSize = 11.sp,
-                            color = obsidian.inkSecondary
-                        )
-                    }
-                    Switch(
-                        checked = obsidianConfig.highContrastBorders,
-                        onCheckedChange = { enabled ->
-                            onUpdateObsidianTheme { it.copy(highContrastBorders = enabled) }
-                        },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = obsidian.onAccentColor,
-                            checkedTrackColor = obsidian.accentColor
-                        )
-                    )
-                }
-
-                // Ruled Lines Switch
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.GridOn,
-                            contentDescription = null,
-                            tint = obsidian.accentColor,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Column {
-                            Text(
-                                text = "Ruled Lines on Home Note Pad",
-                                fontFamily = PlusJakartaSansFamily,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 13.sp,
-                                color = obsidian.inkPrimary
-                            )
-                            Text(
-                                text = "Overlay horizontal ruled guide lines on the Home editor page",
-                                fontFamily = PlusJakartaSansFamily,
-                                fontSize = 11.sp,
-                                color = obsidian.inkSecondary
-                            )
-                        }
-                    }
-                    Switch(
-                        checked = showGridLinesOnPad,
-                        onCheckedChange = onToggleGridLinesOnPad,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = obsidian.onAccentColor,
-                            checkedTrackColor = obsidian.accentColor
-                        ),
-                        modifier = Modifier.testTag("ruled_pad_switch")
-                    )
-                }
-            }
-        }
-
-        // CARD 3: MOVABLE PILL MENU BAR DISPLAY (ICONS VS TEXT) & POSITION
-        ObsidianBlockContainer(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(8.dp),
-            elevated = false
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(obsidian.accentSoftBg),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.OpenWith,
-                            contentDescription = null,
-                            tint = obsidian.accentColor,
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
-                    Column {
-                        Text(
-                            text = "Pill Menu Bar Icons & Position",
+                            text = "Menu Bar",
                             fontFamily = SpaceGroteskFamily,
                             fontWeight = FontWeight.Bold,
                             fontSize = 16.sp,
                             color = obsidian.inkPrimary
                         )
-                        Text(
-                            text = "Swipe up/down to switch tabs • Hold & drag to move menu bar",
-                            fontFamily = PlusJakartaSansFamily,
-                            fontSize = 11.sp,
-                            color = obsidian.inkSecondary
-                        )
                     }
-                }
 
-                // Menu Bar Text vs Icons Toggle Switch
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Show Vertical Text Instead of Tab Icons",
-                            fontFamily = PlusJakartaSansFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.sp,
-                            color = obsidian.inkPrimary
-                        )
-                        Text(
-                            text = if (showMenuBarText) {
-                                "Active: Vertical Text (HOME, RECORDS, DRUGS, DX&CO, SETTINGS)"
-                            } else {
-                                "Active: Tab Icons Only (Turn on to restore vertical text)"
-                            },
-                            fontFamily = JetBrainsMonoFamily,
-                            fontSize = 11.sp,
-                            color = obsidian.inkSecondary
-                        )
-                    }
-                    Switch(
-                        checked = showMenuBarText,
-                        onCheckedChange = onToggleMenuBarText,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = obsidian.onAccentColor,
-                            checkedTrackColor = obsidian.accentColor
-                        ),
-                        modifier = Modifier.testTag("menu_bar_text_toggle_switch")
+                    Text(
+                        text = "${menuPosition.dockSide.name} • ${(menuPosition.verticalBias * 100).roundToInt()}%",
+                        fontFamily = JetBrainsMonoFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        color = obsidian.accentColor
                     )
                 }
 
-                HorizontalDivider(thickness = 1.dp, color = obsidian.borderColor)
+                // Interactive Visual Screen-Edge Mini-Map
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(124.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(obsidian.pageBackground)
+                        .border(1.dp, obsidian.borderColor, RoundedCornerShape(8.dp))
+                        .testTag("interactive_menu_edge_map")
+                        .pointerInput(Unit) {
+                            detectTapGestures { offset ->
+                                val w = size.width.toFloat().coerceAtLeast(1f)
+                                val h = size.height.toFloat().coerceAtLeast(1f)
+                                val targetSide = if (offset.x < w * 0.5f) {
+                                    MenuDockSide.LEFT
+                                } else {
+                                    MenuDockSide.RIGHT
+                                }
+                                val rawBias = ((offset.y / h) * 2f - 1f).coerceIn(-0.82f, 0.82f)
+                                onUpdateMenuPosition(targetSide, rawBias)
+                            }
+                        }
+                        .pointerInput(Unit) {
+                            detectDragGestures { change, _ ->
+                                change.consume()
+                                val pos = change.position
+                                val w = size.width.toFloat().coerceAtLeast(1f)
+                                val h = size.height.toFloat().coerceAtLeast(1f)
+                                val targetSide = if (pos.x < w * 0.5f) {
+                                    MenuDockSide.LEFT
+                                } else {
+                                    MenuDockSide.RIGHT
+                                }
+                                val rawBias = ((pos.y / h) * 2f - 1f).coerceIn(-0.82f, 0.82f)
+                                onUpdateMenuPosition(targetSide, rawBias)
+                            }
+                        }
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val pad = 12.dp.toPx()
+                        val innerHeight = size.height - pad * 2f
+
+                        drawLine(
+                            color = obsidian.borderColor,
+                            start = Offset(size.width * 0.5f, pad),
+                            end = Offset(size.width * 0.5f, size.height - pad),
+                            strokeWidth = 1.dp.toPx()
+                        )
+                        drawLine(
+                            color = obsidian.borderColor.copy(alpha = 0.6f),
+                            start = Offset(pad, size.height * 0.5f),
+                            end = Offset(size.width - pad, size.height * 0.5f),
+                            strokeWidth = 1.dp.toPx()
+                        )
+
+                        val isLeft = menuPosition.dockSide == MenuDockSide.LEFT
+                        val anchorX = if (isLeft) pad + 10.dp.toPx() else size.width - pad - 10.dp.toPx()
+                        val normalizedY = ((menuPosition.verticalBias + 1f) * 0.5f).coerceIn(0.08f, 0.92f)
+                        val anchorY = pad + innerHeight * normalizedY
+
+                        val previewRadius = 42.dp.toPx()
+                        val startDeg = if (isLeft) -90f else 90f
+                        drawArc(
+                            color = obsidian.accentSoftBg,
+                            startAngle = startDeg,
+                            sweepAngle = 180f,
+                            useCenter = true,
+                            topLeft = Offset(anchorX - previewRadius, anchorY - previewRadius),
+                            size = Size(previewRadius * 2f, previewRadius * 2f)
+                        )
+                        drawArc(
+                            color = obsidian.accentColor,
+                            startAngle = startDeg,
+                            sweepAngle = 180f,
+                            useCenter = true,
+                            topLeft = Offset(anchorX - previewRadius, anchorY - previewRadius),
+                            size = Size(previewRadius * 2f, previewRadius * 2f),
+                            style = Stroke(width = 1.25.dp.toPx())
+                        )
+
+                        val pillW = 14.dp.toPx()
+                        val pillH = 28.dp.toPx()
+                        drawRoundRect(
+                            color = obsidian.accentColor,
+                            topLeft = Offset(anchorX - pillW * 0.5f, anchorY - pillH * 0.5f),
+                            size = Size(pillW, pillH),
+                            cornerRadius = CornerRadius(pillW * 0.5f, pillW * 0.5f)
+                        )
+                    }
+                }
+
+                // 5 Quick-Snap Vertical Presets
+                val verticalSnapshots = listOf(
+                    "Top" to -0.70f,
+                    "Upper" to -0.35f,
+                    "Center" to 0.0f,
+                    "Lower" to 0.35f,
+                    "Bottom" to 0.70f
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    verticalSnapshots.forEach { (label, targetBias) ->
+                        val isNear = kotlin.math.abs(menuPosition.verticalBias - targetBias) < 0.14f
+                        Surface(
+                            onClick = { onUpdateMenuPosition(menuPosition.dockSide, targetBias) },
+                            shape = RoundedCornerShape(6.dp),
+                            color = if (isNear) obsidian.accentColor else obsidian.elevatedSurface,
+                            border = BorderStroke(
+                                1.dp,
+                                if (isNear) obsidian.accentColor else obsidian.borderColor
+                            ),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = label,
+                                fontFamily = JetBrainsMonoFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.sp,
+                                color = if (isNear) obsidian.onAccentColor else obsidian.inkPrimary,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 7.dp)
+                            )
+                        }
+                    }
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -804,55 +825,56 @@ fun SettingsScreen(
                                 .testTag("dock_menu_${side.name.lowercase()}")
                         ) {
                             Text(
-                                text = "Dock ${side.name}",
+                                text = side.name,
                                 fontFamily = SpaceGroteskFamily,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
+                                fontSize = 12.sp,
                                 color = if (selected) obsidian.onAccentColor else obsidian.inkPrimary,
                                 textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(vertical = 10.dp)
+                                modifier = Modifier.padding(vertical = 9.dp)
                             )
                         }
                     }
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Vertical Edge Position",
-                            fontFamily = PlusJakartaSansFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 13.sp,
-                            color = obsidian.inkPrimary
-                        )
-                        Text(
-                            text = "${(menuPosition.verticalBias * 100).roundToInt()}%",
-                            fontFamily = JetBrainsMonoFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
-                            color = obsidian.accentColor
-                        )
-                    }
-                    Slider(
-                        value = menuPosition.verticalBias,
-                        onValueChange = { v -> onUpdateMenuPosition(menuPosition.dockSide, v) },
-                        valueRange = -0.82f..0.82f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = obsidian.accentColor,
-                            activeTrackColor = obsidian.accentColor,
-                            inactiveTrackColor = obsidian.borderColor
+                Slider(
+                    value = menuPosition.verticalBias,
+                    onValueChange = { v -> onUpdateMenuPosition(menuPosition.dockSide, v) },
+                    valueRange = -0.82f..0.82f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = obsidian.accentColor,
+                        activeTrackColor = obsidian.accentColor,
+                        inactiveTrackColor = obsidian.borderColor
+                    ),
+                    modifier = Modifier.testTag("menu_vertical_offset_slider")
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Vertical Text Labels",
+                        fontFamily = PlusJakartaSansFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
+                        color = obsidian.inkPrimary
+                    )
+                    Switch(
+                        checked = showMenuBarText,
+                        onCheckedChange = onToggleMenuBarText,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = obsidian.onAccentColor,
+                            checkedTrackColor = obsidian.accentColor
                         ),
-                        modifier = Modifier.testTag("menu_vertical_offset_slider")
+                        modifier = Modifier.testTag("menu_bar_text_toggle_switch")
                     )
                 }
             }
         }
 
-        // CARD 4: DOCTOR & HOSPITAL PRESCRIPTION FOOTER PROFILE
+        // CARD 5: CLINIC PROFILE
         ObsidianBlockContainer(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(8.dp),
@@ -861,7 +883,7 @@ fun SettingsScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(16.dp),
+                    .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
@@ -870,7 +892,7 @@ fun SettingsScreen(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(34.dp)
                             .clip(RoundedCornerShape(6.dp))
                             .background(obsidian.accentSoftBg),
                         contentAlignment = Alignment.Center
@@ -879,24 +901,16 @@ fun SettingsScreen(
                             imageVector = Icons.Filled.LocalHospital,
                             contentDescription = null,
                             tint = obsidian.accentColor,
-                            modifier = Modifier.size(19.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
-                    Column {
-                        Text(
-                            text = "Doctor & Hospital Seal Profile",
-                            fontFamily = SpaceGroteskFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 17.sp,
-                            color = obsidian.inkPrimary
-                        )
-                        Text(
-                            text = "Synchronized directly with the Home Prescription Pad",
-                            fontFamily = PlusJakartaSansFamily,
-                            fontSize = 12.sp,
-                            color = obsidian.inkSecondary
-                        )
-                    }
+                    Text(
+                        text = "Clinic Profile",
+                        fontFamily = SpaceGroteskFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                        color = obsidian.inkPrimary
+                    )
                 }
 
                 OutlinedTextField(
@@ -913,7 +927,7 @@ fun SettingsScreen(
                 OutlinedTextField(
                     value = clinicProfile.signatureSealText,
                     onValueChange = { value -> onUpdateClinicProfile { it.copy(signatureSealText = value) } },
-                    label = { Text("Signature / Seal Registration Code") },
+                    label = { Text("Seal / Registration Code") },
                     singleLine = true,
                     shape = RoundedCornerShape(6.dp),
                     modifier = Modifier
@@ -935,7 +949,7 @@ fun SettingsScreen(
                 OutlinedTextField(
                     value = clinicProfile.address,
                     onValueChange = { value -> onUpdateClinicProfile { it.copy(address = value) } },
-                    label = { Text("Hospital Address") },
+                    label = { Text("Address") },
                     singleLine = true,
                     shape = RoundedCornerShape(6.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -944,7 +958,7 @@ fun SettingsScreen(
                 OutlinedTextField(
                     value = clinicProfile.contact,
                     onValueChange = { value -> onUpdateClinicProfile { it.copy(contact = value) } },
-                    label = { Text("Contact Phone & Email") },
+                    label = { Text("Contact") },
                     singleLine = true,
                     shape = RoundedCornerShape(6.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -952,7 +966,7 @@ fun SettingsScreen(
             }
         }
 
-        // CARD 5: QUICK SECTION JUMP PILLS (WITH TAB ICONS)
+        // CARD 6: QUICK JUMP
         ObsidianBlockContainer(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(8.dp),
@@ -961,7 +975,7 @@ fun SettingsScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(16.dp),
+                    .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
@@ -972,10 +986,10 @@ fun SettingsScreen(
                         imageVector = Icons.Filled.SwipeVertical,
                         contentDescription = null,
                         tint = obsidian.accentColor,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = "Section Cycle Quick Jump & Tab Icons",
+                        text = "Quick Jump",
                         fontFamily = SpaceGroteskFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.sp,
@@ -1024,7 +1038,40 @@ fun SettingsScreen(
             }
         }
 
-        // CARD 6 (END OF SETTINGS PAGE): CLIENT DATABASE IMPORT & EXPORT VAULT MANAGER
+        // CARD 7: SERVERLESS MULTI-DEVICE VAULT SYNC STUDIO
+        ServerlessSyncStudioCard(
+            activeChannel = activeSyncChannel,
+            onSelectChannel = onSelectSyncChannel,
+            isLanSyncActive = isLanSyncActive,
+            autoSyncDiscoveredPeers = autoSyncDiscoveredPeers,
+            localDeviceName = localDeviceName,
+            localNodeEndpoint = localNodeEndpoint,
+            discoveredPeers = discoveredPeers,
+            manualPeerIp = manualPeerIp,
+            isSyncInProgress = isSyncInProgress,
+            lastSyncSummary = lastSyncSummary,
+            onToggleLanSyncActive = onToggleLanSyncActive,
+            onToggleAutoSyncPeers = onToggleAutoSyncPeers,
+            onBroadcastBeaconNow = onBroadcastBeaconNow,
+            onSyncWithPeer = onSyncWithPeer,
+            onManualPeerIpChange = onManualPeerIpChange,
+            onSyncWithManualIp = onSyncWithManualIp,
+            linkedVaultFileName = linkedVaultFileName,
+            isVaultFileLinked = isVaultFileLinked,
+            linkedFileAutoSync = linkedFileAutoSync,
+            onLinkExistingVaultFile = onLinkExistingVaultFile,
+            onCreateNewLinkedVaultFile = onCreateNewLinkedVaultFile,
+            onUnlinkVaultFile = onUnlinkVaultFile,
+            onToggleLinkedFileAutoSync = onToggleLinkedFileAutoSync,
+            onPullAndMergeLinkedFileNow = onPullAndMergeLinkedFileNow,
+            onPushToLinkedFileNow = onPushToLinkedFileNow,
+            selectedQrScope = selectedQrScope,
+            onSelectQrScope = onSelectQrScope,
+            onOpenQrDeltaModal = onOpenQrDeltaModal,
+            onImportQrFromImageFile = onImportQrFromImageFile
+        )
+
+        // CARD 8: CLIENT DATABASE IMPORT & EXPORT VAULT MANAGER
         ClientDatabaseManagerCard(
             selectedScope = selectedDatabaseScope,
             selectedImportMode = selectedImportMode,
@@ -1046,7 +1093,6 @@ fun SettingsScreen(
 @Composable
 private fun ObsidianModeCard(
     title: String,
-    subtitle: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     selected: Boolean,
     bgColor: Color,
@@ -1069,50 +1115,26 @@ private fun ObsidianModeCard(
                 shape = shape
             )
             .clickable(onClick = onClick)
-            .padding(12.dp)
+            .padding(vertical = 12.dp, horizontal = 10.dp)
             .testTag(testTag)
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = title,
-                    tint = textColor,
-                    modifier = Modifier.size(18.dp)
-                )
-                if (selected) {
-                    Surface(
-                        shape = RoundedCornerShape(4.dp),
-                        color = accentColor
-                    ) {
-                        Text(
-                            text = "ACTIVE",
-                            fontFamily = JetBrainsMonoFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 9.sp,
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-            }
-            Spacer(modifier = Modifier.height(4.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = title,
+                tint = if (selected) accentColor else textColor,
+                modifier = Modifier.size(18.dp)
+            )
             Text(
                 text = title,
                 fontFamily = SpaceGroteskFamily,
                 fontWeight = FontWeight.Bold,
-                fontSize = 14.sp,
+                fontSize = 13.sp,
                 color = textColor
-            )
-            Text(
-                text = subtitle,
-                fontFamily = JetBrainsMonoFamily,
-                fontSize = 10.sp,
-                color = textColor.copy(alpha = 0.72f)
             )
         }
     }

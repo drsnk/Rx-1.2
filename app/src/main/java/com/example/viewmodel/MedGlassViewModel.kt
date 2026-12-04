@@ -1,14 +1,21 @@
 package com.example.viewmodel
 
 import android.content.Context
+import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import com.example.data.Icd10ClassificationDatabase
+import com.example.data.LocalLanP2pSyncNode
+import com.example.data.ServerlessQrAndFileSync
+import com.example.data.SmartVaultMergeResult
 import com.example.data.VaultDatabaseSerializer
 import com.example.model.AppSection
 import com.example.model.ClinicProfile
 import com.example.model.DatabaseExportFormat
 import com.example.model.DatabaseImportMode
 import com.example.model.DatabaseScope
+import com.example.model.DiscoveredSyncPeer
 import com.example.model.DrugItem
 import com.example.model.MenuBarPosition
 import com.example.model.MenuDockSide
@@ -16,12 +23,19 @@ import com.example.model.ObsidianThemeConfig
 import com.example.model.PatientRecord
 import com.example.model.PrescriptionFormState
 import com.example.model.PrescriptionPageSize
+import com.example.model.QrDeltaScope
+import com.example.model.ServerlessSyncChannel
 import com.example.model.SymptomDiagnosisEntry
 import com.example.model.TemperatureUnit
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 data class MedGlassUiState(
@@ -60,6 +74,21 @@ data class MedGlassUiState(
     val rawDatabaseDialogScope: DatabaseScope = DatabaseScope.ALL_VAULT,
     val rawDatabaseDialogFormat: DatabaseExportFormat = DatabaseExportFormat.JSON,
     val rawDatabaseDialogText: String = "",
+    // Serverless Multi-Device Sync State
+    val activeSyncChannel: ServerlessSyncChannel = ServerlessSyncChannel.WIFI_P2P,
+    val isLanP2pSyncActive: Boolean = true,
+    val autoSyncDiscoveredPeers: Boolean = true,
+    val localDeviceName: String = "MedGlass Node",
+    val localNodeEndpoint: String = "0.0.0.0:43821",
+    val discoveredPeers: List<DiscoveredSyncPeer> = emptyList(),
+    val manualPeerIp: String = "",
+    val isSyncInProgress: Boolean = false,
+    val lastSyncSummary: String = "Serverless Sync Ready • Timestamp Smart-Merge Active",
+    val linkedVaultFileName: String = "Not linked",
+    val isVaultFileLinked: Boolean = false,
+    val linkedFileAutoSync: Boolean = true,
+    val selectedQrDeltaScope: QrDeltaScope = QrDeltaScope.RECENT_RECORDS,
+    val isQrDeltaDialogOpen: Boolean = false,
     val statusBannerMessage: String? = null,
     val patientRecords: List<PatientRecord> = defaultPatientRecords(),
     val drugDirectory: List<DrugItem> = defaultDrugDirectory(),
@@ -69,32 +98,505 @@ data class MedGlassUiState(
 class MedGlassViewModel : ViewModel() {
     private val _uiState = MutableStateFlow(MedGlassUiState())
     val uiState: StateFlow<MedGlassUiState> = _uiState.asStateFlow()
+    @Volatile
     private var hasLoadedLocalVault = false
+    @Volatile
+    private var isInitialVaultLoadComplete = false
+    private var persistVaultJob: kotlinx.coroutines.Job? = null
+    private var lanP2pSyncNode: LocalLanP2pSyncNode? = null
+    private val autoSyncedPeerTimestamps = mutableMapOf<String, Long>()
 
     fun initializeClientVaultIfNeeded(context: Context) {
         if (hasLoadedLocalVault) return
         hasLoadedLocalVault = true
-        val saved = VaultDatabaseSerializer.loadVaultFromInternalStorage(context) ?: return
-        _uiState.update { state ->
-            state.copy(
-                patientRecords = saved.patientRecords ?: state.patientRecords,
-                drugDirectory = saved.drugDirectory ?: state.drugDirectory,
-                symptomsDxDatabase = saved.symptomsDxDatabase ?: state.symptomsDxDatabase,
-                clinicProfile = saved.clinicProfile ?: state.clinicProfile
+        val appContext = context.applicationContext
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val saved = VaultDatabaseSerializer.loadVaultFromInternalStorage(appContext)
+            val linkedUri = ServerlessQrAndFileSync.getSavedLinkedVaultUri(appContext)
+            val linkedName = ServerlessQrAndFileSync.getSavedLinkedVaultDisplayName(appContext)
+            val linkedAuto = ServerlessQrAndFileSync.isLinkedFileAutoSyncEnabled(appContext)
+
+            _uiState.update { state ->
+                state.copy(
+                    patientRecords = saved?.patientRecords ?: state.patientRecords,
+                    drugDirectory = saved?.drugDirectory ?: state.drugDirectory,
+                    symptomsDxDatabase = saved?.symptomsDxDatabase ?: state.symptomsDxDatabase,
+                    clinicProfile = saved?.clinicProfile ?: state.clinicProfile,
+                    isVaultFileLinked = linkedUri != null,
+                    linkedVaultFileName = linkedName,
+                    linkedFileAutoSync = linkedAuto
+                )
+            }
+            isInitialVaultLoadComplete = true
+
+            // If a linked local vault file exists and auto-sync is enabled, pull and smart-merge on startup
+            if (linkedUri != null && linkedAuto) {
+                pullAndSmartMergeFromLinkedFile(appContext, silentOnError = true)
+            }
+
+            // Start Zero-PIN Local Wi-Fi / Hotspot P2P Discovery & Sync Node
+            startOrEnsureLanP2pNode(appContext)
+        }
+    }
+
+    private val localNodeDeviceId: String = "MGRX-${(1000..9999).random()}"
+    private val localNodeDeviceName: String =
+        "${android.os.Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${android.os.Build.MODEL}".trim()
+            .ifBlank { "MedGlass Clinic Node" }
+
+    private fun startOrEnsureLanP2pNode(appContext: Context) {
+        if (lanP2pSyncNode == null) {
+            val node = LocalLanP2pSyncNode(
+                provideLocalSnapshot = {
+                    val s = _uiState.value
+                    val maxEpoch = maxOf(
+                        s.clinicProfile.lastModifiedEpochMs,
+                        s.patientRecords.maxOfOrNull { it.lastModifiedEpochMs } ?: 0L,
+                        s.drugDirectory.maxOfOrNull { it.lastModifiedEpochMs } ?: 0L,
+                        s.symptomsDxDatabase.maxOfOrNull { it.lastModifiedEpochMs } ?: 0L
+                    )
+                    LocalLanP2pSyncNode.LocalVaultNodeSnapshot(
+                        deviceId = localNodeDeviceId,
+                        deviceName = localNodeDeviceName,
+                        recordsCount = s.patientRecords.size,
+                        drugsCount = s.drugDirectory.size,
+                        symptomsDxCount = s.symptomsDxDatabase.size,
+                        vaultRevisionEpochMs = maxEpoch,
+                        fullVaultJson = buildExportContent(
+                            DatabaseScope.ALL_VAULT,
+                            DatabaseExportFormat.JSON
+                        )
+                    )
+                },
+                onMergeIncomingPeerVault = { peerDisplayName, peerVaultJson ->
+                    val mergeResult = applySmartTimestampMergeFromJson(
+                        rawJson = peerVaultJson,
+                        sourceLabel = "Wi-Fi P2P ($peerDisplayName)",
+                        context = appContext
+                    )
+                    val mergedFullVaultJson = buildExportContent(
+                        DatabaseScope.ALL_VAULT,
+                        DatabaseExportFormat.JSON
+                    )
+                    val summary = mergeResult?.summaryText ?: "Already in sync"
+                    val timeStr = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+                    _uiState.update {
+                        it.copy(
+                            lastSyncSummary = "[$timeStr] Wi-Fi P2P ($peerDisplayName): $summary"
+                        )
+                    }
+                    LocalLanP2pSyncNode.MergeHandshakeOutcome(
+                        unifiedVaultJson = mergedFullVaultJson,
+                        summaryText = summary
+                    )
+                },
+                onPeersChanged = { peers ->
+                    _uiState.update {
+                        it.copy(discoveredPeers = peers)
+                    }
+                },
+                onServerStateChanged = { _, localIp, tcpPort ->
+                    _uiState.update {
+                        it.copy(
+                            localDeviceName = localNodeDeviceName,
+                            localNodeEndpoint = "$localIp:$tcpPort"
+                        )
+                    }
+                },
+                onAutoSyncCandidateFound = { peer ->
+                    if (_uiState.value.autoSyncDiscoveredPeers) {
+                        val lastAuto = autoSyncedPeerTimestamps[peer.deviceId] ?: 0L
+                        val now = System.currentTimeMillis()
+                        if (now - lastAuto > 20_000L) {
+                            autoSyncedPeerTimestamps[peer.deviceId] = now
+                            syncWithDiscoveredPeer(peer, appContext)
+                        }
+                    }
+                }
+            )
+            lanP2pSyncNode = node
+        }
+
+        val node = lanP2pSyncNode ?: return
+        if (_uiState.value.isLanP2pSyncActive) {
+            node.start(appContext)
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val detectedIp = LocalLanP2pSyncNode.detectLocalIpv4Address()
+            _uiState.update {
+                it.copy(
+                    localDeviceName = localNodeDeviceName,
+                    localNodeEndpoint = "$detectedIp:${LocalLanP2pSyncNode.DEFAULT_TCP_PORT}"
+                )
+            }
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        persistVaultJob?.cancel()
+        lanP2pSyncNode?.stop()
+    }
+
+    fun persistCurrentVault(context: Context?) {
+        if (context == null || !isInitialVaultLoadComplete) return
+        val appContext = context.applicationContext
+        persistVaultJob?.cancel()
+        persistVaultJob = viewModelScope.launch(Dispatchers.IO) {
+            kotlinx.coroutines.delay(250L)
+            val state = _uiState.value
+            VaultDatabaseSerializer.saveVaultToInternalStorage(
+                context = appContext,
+                patientRecords = state.patientRecords,
+                drugDirectory = state.drugDirectory,
+                symptomsDxDatabase = state.symptomsDxDatabase,
+                clinicProfile = state.clinicProfile
+            )
+
+            // If a linked local vault file is configured with auto-sync, write updated vault in background
+            val linkedUri = ServerlessQrAndFileSync.getSavedLinkedVaultUri(appContext)
+            if (linkedUri != null && state.linkedFileAutoSync) {
+                val fullJson = buildExportContent(DatabaseScope.ALL_VAULT, DatabaseExportFormat.JSON)
+                ServerlessQrAndFileSync.writeToLinkedVaultUri(appContext, linkedUri, fullJson)
+            }
+        }
+    }
+
+    // =========================================================================
+    // Serverless Multi-Device Sync Controls (Wi-Fi P2P, Linked File, QR Delta)
+    // =========================================================================
+
+    fun setActiveSyncChannel(channel: ServerlessSyncChannel) {
+        _uiState.update { it.copy(activeSyncChannel = channel) }
+    }
+
+    fun setLanP2pSyncActive(enabled: Boolean, context: Context) {
+        _uiState.update { it.copy(isLanP2pSyncActive = enabled) }
+        val appContext = context.applicationContext
+        if (enabled) {
+            startOrEnsureLanP2pNode(appContext)
+            lanP2pSyncNode?.start(appContext)
+            postStatusMessage("Local Wi-Fi / Hotspot P2P Sync Node active")
+        } else {
+            lanP2pSyncNode?.stop()
+            postStatusMessage("Local Wi-Fi P2P Sync Node paused")
+        }
+    }
+
+    fun setAutoSyncDiscoveredPeers(enabled: Boolean) {
+        _uiState.update {
+            it.copy(
+                autoSyncDiscoveredPeers = enabled,
+                statusBannerMessage = if (enabled) {
+                    "Zero-PIN Auto-Merge enabled for discovered Wi-Fi peers"
+                } else {
+                    "Manual peer sync mode enabled"
+                }
             )
         }
     }
 
-    fun persistCurrentVault(context: Context?) {
-        if (context == null) return
+    fun broadcastLanDiscoveryNow(context: Context) {
+        startOrEnsureLanP2pNode(context.applicationContext)
+        lanP2pSyncNode?.broadcastImmediatePresenceBeacon()
+        val ip = LocalLanP2pSyncNode.detectLocalIpv4Address()
+        _uiState.update {
+            it.copy(
+                localNodeEndpoint = "$ip:${LocalLanP2pSyncNode.DEFAULT_TCP_PORT}",
+                statusBannerMessage = "Scanning local Wi-Fi / Hotspot for MedGlass peers..."
+            )
+        }
+    }
+
+    fun setManualPeerIp(ip: String) {
+        _uiState.update { it.copy(manualPeerIp = ip) }
+    }
+
+    fun syncWithDiscoveredPeer(peer: DiscoveredSyncPeer, context: Context) {
+        val node = lanP2pSyncNode ?: run {
+            startOrEnsureLanP2pNode(context.applicationContext)
+            lanP2pSyncNode
+        } ?: return
+
+        if (_uiState.value.isSyncInProgress) return
+        _uiState.update { it.copy(isSyncInProgress = true) }
+
+        viewModelScope.launch {
+            val result = node.syncWithPeerAddress(peer.ipAddress, peer.tcpPort)
+            result.onSuccess { peerName ->
+                val timeStr = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+                _uiState.update {
+                    it.copy(
+                        isSyncInProgress = false,
+                        lastSyncSummary = "[$timeStr] Synced with $peerName (${peer.ipAddress})",
+                        statusBannerMessage = "Bi-directional Smart Merge completed with $peerName"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isSyncInProgress = false,
+                        statusBannerMessage = "Peer sync failed: ${err.message ?: "Connection refused"}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun syncWithManualPeerIp(context: Context) {
+        val rawInput = _uiState.value.manualPeerIp.trim()
+        if (rawInput.isEmpty()) return
+
+        val host = rawInput.substringBefore(":").trim()
+        val port = rawInput.substringAfter(":", "").toIntOrNull()
+            ?: LocalLanP2pSyncNode.DEFAULT_TCP_PORT
+
+        val node = lanP2pSyncNode ?: run {
+            startOrEnsureLanP2pNode(context.applicationContext)
+            lanP2pSyncNode
+        } ?: return
+
+        if (_uiState.value.isSyncInProgress) return
+        _uiState.update { it.copy(isSyncInProgress = true) }
+
+        viewModelScope.launch {
+            val result = node.syncWithPeerAddress(host, port)
+            result.onSuccess { peerName ->
+                val timeStr = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+                _uiState.update {
+                    it.copy(
+                        isSyncInProgress = false,
+                        lastSyncSummary = "[$timeStr] Direct IP sync with $peerName ($host:$port)",
+                        statusBannerMessage = "Synced with $peerName ($host)"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isSyncInProgress = false,
+                        statusBannerMessage = "Direct IP sync failed ($host:$port): ${err.message ?: "Unreachable"}"
+                    )
+                }
+            }
+        }
+    }
+
+    // Linked Local Vault File Auto-Sync Actions
+    fun bindExistingLinkedVaultFileUri(context: Context, uri: Uri) {
+        val displayName = uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')
+            ?: "medglass_shared_vault.json"
+        ServerlessQrAndFileSync.saveLinkedVaultUri(context, uri, displayName)
+        _uiState.update {
+            it.copy(
+                isVaultFileLinked = true,
+                linkedVaultFileName = displayName
+            )
+        }
+        pullAndSmartMergeFromLinkedFile(context, silentOnError = false)
+    }
+
+    fun bindCreatedLinkedVaultFileUri(context: Context, uri: Uri) {
+        val displayName = uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')
+            ?: "medglass_shared_vault.json"
+        ServerlessQrAndFileSync.saveLinkedVaultUri(context, uri, displayName)
+        _uiState.update {
+            it.copy(
+                isVaultFileLinked = true,
+                linkedVaultFileName = displayName
+            )
+        }
+        pushCurrentVaultToLinkedFile(context)
+    }
+
+    fun unlinkVaultFile(context: Context) {
+        ServerlessQrAndFileSync.clearLinkedVaultUri(context)
+        _uiState.update {
+            it.copy(
+                isVaultFileLinked = false,
+                linkedVaultFileName = "Not linked",
+                statusBannerMessage = "Unlinked local shared vault file"
+            )
+        }
+    }
+
+    fun setLinkedFileAutoSync(context: Context, enabled: Boolean) {
+        ServerlessQrAndFileSync.setLinkedFileAutoSyncEnabled(context, enabled)
+        _uiState.update {
+            it.copy(
+                linkedFileAutoSync = enabled,
+                statusBannerMessage = if (enabled) {
+                    "Auto-Sync enabled for linked vault file"
+                } else {
+                    "Auto-Sync paused for linked vault file"
+                }
+            )
+        }
+    }
+
+    fun pullAndSmartMergeFromLinkedFile(context: Context, silentOnError: Boolean = false) {
+        val uri = ServerlessQrAndFileSync.getSavedLinkedVaultUri(context) ?: return
+        viewModelScope.launch {
+            val readResult = withContext(Dispatchers.IO) {
+                ServerlessQrAndFileSync.readFromLinkedVaultUri(context, uri)
+            }
+            readResult.onSuccess { rawJson ->
+                if (rawJson.isNotBlank()) {
+                    val mergeResult = applySmartTimestampMergeFromJson(
+                        rawJson = rawJson,
+                        sourceLabel = "Linked Vault File",
+                        context = context
+                    )
+                    // Write back unified merged state so the shared file has both devices' newest records
+                    val mergedFullJson = buildExportContent(
+                        DatabaseScope.ALL_VAULT,
+                        DatabaseExportFormat.JSON
+                    )
+                    withContext(Dispatchers.IO) {
+                        ServerlessQrAndFileSync.writeToLinkedVaultUri(context, uri, mergedFullJson)
+                    }
+                    val timeStr = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+                    val summary = mergeResult?.summaryText ?: "Already up to date"
+                    _uiState.update {
+                        it.copy(
+                            lastSyncSummary = "[$timeStr] Linked File Sync: $summary",
+                            statusBannerMessage = "Linked File Smart Merge: $summary"
+                        )
+                    }
+                }
+            }.onFailure { err ->
+                if (!silentOnError) {
+                    postStatusMessage("Linked file read failed: ${err.message ?: "Permission lost"}")
+                }
+            }
+        }
+    }
+
+    fun pushCurrentVaultToLinkedFile(context: Context) {
+        val uri = ServerlessQrAndFileSync.getSavedLinkedVaultUri(context) ?: return
+        val fullJson = buildExportContent(DatabaseScope.ALL_VAULT, DatabaseExportFormat.JSON)
+        viewModelScope.launch {
+            val writeResult = withContext(Dispatchers.IO) {
+                ServerlessQrAndFileSync.writeToLinkedVaultUri(context, uri, fullJson)
+            }
+            writeResult.onSuccess {
+                val timeStr = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+                _uiState.update {
+                    it.copy(
+                        lastSyncSummary = "[$timeStr] Wrote full vault to ${it.linkedVaultFileName}",
+                        statusBannerMessage = "Saved full clinical vault to ${it.linkedVaultFileName}"
+                    )
+                }
+            }.onFailure { err ->
+                postStatusMessage("Failed writing to linked file: ${err.message ?: "Write error"}")
+            }
+        }
+    }
+
+    // Offline QR Code Delta Sync Actions
+    fun setSelectedQrDeltaScope(scope: QrDeltaScope) {
+        _uiState.update { it.copy(selectedQrDeltaScope = scope) }
+    }
+
+    fun openQrDeltaDialog() {
+        _uiState.update { it.copy(isQrDeltaDialogOpen = true) }
+    }
+
+    fun closeQrDeltaDialog() {
+        _uiState.update { it.copy(isQrDeltaDialogOpen = false) }
+    }
+
+    fun buildCurrentQrDeltaToken(): String {
         val state = _uiState.value
-        VaultDatabaseSerializer.saveVaultToInternalStorage(
-            context = context,
+        val scopedJson = ServerlessQrAndFileSync.buildScopedDeltaJson(
+            scope = state.selectedQrDeltaScope,
+            clinicProfile = state.clinicProfile,
             patientRecords = state.patientRecords,
-            drugDirectory = state.drugDirectory,
-            symptomsDxDatabase = state.symptomsDxDatabase,
-            clinicProfile = state.clinicProfile
+            drugs = state.drugDirectory,
+            symptomsDxEntries = state.symptomsDxDatabase
         )
+        return ServerlessQrAndFileSync.encodeJsonToDeltaToken(scopedJson)
+    }
+
+    fun applyIncomingQrDeltaToken(tokenOrJson: String, context: Context) {
+        val decodedResult = ServerlessQrAndFileSync.decodeDeltaTokenToJson(tokenOrJson)
+        decodedResult.onSuccess { rawJson ->
+            val mergeResult = applySmartTimestampMergeFromJson(
+                rawJson = rawJson,
+                sourceLabel = "Offline QR Delta",
+                context = context
+            )
+            if (mergeResult != null) {
+                val timeStr = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+                _uiState.update {
+                    it.copy(
+                        isQrDeltaDialogOpen = false,
+                        lastSyncSummary = "[$timeStr] Offline QR Delta Merge: ${mergeResult.summaryText}",
+                        statusBannerMessage = "QR Delta Merged: ${mergeResult.summaryText}"
+                    )
+                }
+            }
+        }.onFailure { err ->
+            postStatusMessage("Invalid QR Delta Token: ${err.message ?: "Decompression error"}")
+        }
+    }
+
+    fun decodeAndMergeQrImageUri(context: Context, imageUri: Uri) {
+        viewModelScope.launch {
+            val decodeResult = withContext(Dispatchers.IO) {
+                runCatching {
+                    val bitmap = context.contentResolver.openInputStream(imageUri)?.use { stream ->
+                        BitmapFactory.decodeStream(stream)
+                    } ?: throw IllegalStateException("Could not decode selected image")
+                    ServerlessQrAndFileSync.decodeDeltaFromQrBitmap(bitmap).getOrThrow()
+                }
+            }
+            decodeResult.onSuccess { token ->
+                applyIncomingQrDeltaToken(token, context)
+            }.onFailure { err ->
+                postStatusMessage("QR image decode failed: ${err.message ?: "Unrecognized QR format"}")
+            }
+        }
+    }
+
+    /**
+     * Core deterministic Smart Timestamp Merge across all 4 vault tables.
+     */
+    private fun applySmartTimestampMergeFromJson(
+        rawJson: String,
+        sourceLabel: String,
+        context: Context?
+    ): SmartVaultMergeResult? {
+        val parsed = VaultDatabaseSerializer.parseImportPayload(
+            rawContent = rawJson,
+            targetScope = DatabaseScope.ALL_VAULT
+        ).getOrElse { err ->
+            _uiState.update {
+                it.copy(statusBannerMessage = "$sourceLabel parse failed: ${err.message}")
+            }
+            return null
+        }
+
+        var computedMerge: SmartVaultMergeResult? = null
+        _uiState.update { state ->
+            val merge = VaultDatabaseSerializer.smartTimestampMergePayload(
+                currentRecords = state.patientRecords,
+                currentDrugs = state.drugDirectory,
+                currentSymptomsDx = state.symptomsDxDatabase,
+                currentProfile = state.clinicProfile,
+                incoming = parsed
+            )
+            computedMerge = merge
+            state.copy(
+                patientRecords = merge.patientRecords,
+                drugDirectory = merge.drugDirectory,
+                symptomsDxDatabase = merge.symptomsDxDatabase,
+                clinicProfile = merge.clinicProfile
+            )
+        }
+
+        persistCurrentVault(context)
+        return computedMerge
     }
 
     fun cycleNextSection() {
@@ -116,11 +618,34 @@ class MedGlassViewModel : ViewModel() {
     }
 
     fun toggleDarkMode() {
-        _uiState.update { it.copy(isDarkMode = !it.isDarkMode) }
+        _uiState.update { state ->
+            val nextDark = !state.isDarkMode
+            state.copy(
+                isDarkMode = nextDark,
+                obsidianTheme = state.obsidianTheme.copy(
+                    baseTheme = if (nextDark) {
+                        com.example.model.ObsidianBaseTheme.DARK
+                    } else {
+                        com.example.model.ObsidianBaseTheme.LIGHT
+                    }
+                )
+            )
+        }
     }
 
     fun setDarkMode(enabled: Boolean) {
-        _uiState.update { it.copy(isDarkMode = enabled) }
+        _uiState.update { state ->
+            state.copy(
+                isDarkMode = enabled,
+                obsidianTheme = state.obsidianTheme.copy(
+                    baseTheme = if (enabled) {
+                        com.example.model.ObsidianBaseTheme.DARK
+                    } else {
+                        com.example.model.ObsidianBaseTheme.LIGHT
+                    }
+                )
+            )
+        }
     }
 
     fun setTemperatureUnit(unit: TemperatureUnit) {
@@ -243,6 +768,7 @@ class MedGlassViewModel : ViewModel() {
     }
 
     fun saveCurrentPrescriptionToRecords() {
+        val nowMs = System.currentTimeMillis()
         _uiState.update { state ->
             val form = state.prescriptionForm
             val name = form.patientName.ifBlank { "Walk-in Patient" }
@@ -259,7 +785,8 @@ class MedGlassViewModel : ViewModel() {
                 prescriptionSummary = form.prescription.lineSequence().firstOrNull()?.take(48) ?: "Rx logged",
                 labWorksSummary = form.labWorks.ifBlank { "Routine panel" },
                 contact = form.contact.trim(),
-                address = form.address.trim()
+                address = form.address.trim(),
+                lastModifiedEpochMs = nowMs
             )
             state.copy(
                 patientRecords = listOf(newRecord) + state.patientRecords,
@@ -503,6 +1030,7 @@ class MedGlassViewModel : ViewModel() {
         diagnosis: String,
         prescriptionSummary: String
     ) {
+        val nowMs = System.currentTimeMillis()
         _uiState.update { state ->
             val updatedList = if (existingId != null) {
                 state.patientRecords.map { rec ->
@@ -513,7 +1041,8 @@ class MedGlassViewModel : ViewModel() {
                             date = date.ifBlank { "2026-12-03" },
                             vitalsSummary = vitalsSummary.ifBlank { "Stable" },
                             diagnosis = diagnosis.ifBlank { "Pending" },
-                            prescriptionSummary = prescriptionSummary.ifBlank { "Observed" }
+                            prescriptionSummary = prescriptionSummary.ifBlank { "Observed" },
+                            lastModifiedEpochMs = nowMs
                         )
                     } else rec
                 }
@@ -526,7 +1055,8 @@ class MedGlassViewModel : ViewModel() {
                     vitalsSummary = vitalsSummary.ifBlank { "BP 120/80 mmHg • HR 74 bpm" },
                     chiefComplaint = "Logged via Records Ledger",
                     diagnosis = diagnosis.ifBlank { "General Consultation" },
-                    prescriptionSummary = prescriptionSummary.ifBlank { "Standard care" }
+                    prescriptionSummary = prescriptionSummary.ifBlank { "Standard care" },
+                    lastModifiedEpochMs = nowMs
                 )
                 listOf(created) + state.patientRecords
             }
@@ -579,6 +1109,7 @@ class MedGlassViewModel : ViewModel() {
         defaultDosage: String,
         categoryAndNotes: String
     ) {
+        val nowMs = System.currentTimeMillis()
         _uiState.update { state ->
             val updatedList = if (existingId != null) {
                 state.drugDirectory.map { item ->
@@ -587,7 +1118,8 @@ class MedGlassViewModel : ViewModel() {
                             name = name.ifBlank { "Unnamed Drug" },
                             strengthAndForm = strengthAndForm.ifBlank { "500mg Tab" },
                             defaultDosage = defaultDosage.ifBlank { "1 tab OD" },
-                            categoryAndNotes = categoryAndNotes.ifBlank { "General" }
+                            categoryAndNotes = categoryAndNotes.ifBlank { "General" },
+                            lastModifiedEpochMs = nowMs
                         )
                     } else item
                 }
@@ -597,7 +1129,8 @@ class MedGlassViewModel : ViewModel() {
                     name = name.ifBlank { "New Medication" },
                     strengthAndForm = strengthAndForm.ifBlank { "250mg Cap" },
                     defaultDosage = defaultDosage.ifBlank { "1 cap BD x 5d" },
-                    categoryAndNotes = categoryAndNotes.ifBlank { "Clinical Formulary" }
+                    categoryAndNotes = categoryAndNotes.ifBlank { "Clinical Formulary" },
+                    lastModifiedEpochMs = nowMs
                 )
                 listOf(created) + state.drugDirectory
             }
@@ -655,6 +1188,7 @@ class MedGlassViewModel : ViewModel() {
         categorySystem: String,
         clinicalNotesAndProtocol: String
     ) {
+        val nowMs = System.currentTimeMillis()
         _uiState.update { state ->
             val updatedList = if (existingId != null) {
                 state.symptomsDxDatabase.map { item ->
@@ -664,7 +1198,8 @@ class MedGlassViewModel : ViewModel() {
                             symptomCluster = symptomCluster.ifBlank { "Unspecified clinical symptoms" },
                             diagnosisTitle = diagnosisTitle.ifBlank { "Unclassified Diagnosis" },
                             categorySystem = categorySystem.ifBlank { "General Medicine" },
-                            clinicalNotesAndProtocol = clinicalNotesAndProtocol.ifBlank { "Standard clinical protocol" }
+                            clinicalNotesAndProtocol = clinicalNotesAndProtocol.ifBlank { "Standard clinical protocol" },
+                            lastModifiedEpochMs = nowMs
                         )
                     } else item
                 }
@@ -675,7 +1210,8 @@ class MedGlassViewModel : ViewModel() {
                     symptomCluster = symptomCluster.ifBlank { "New Symptom Pattern" },
                     diagnosisTitle = diagnosisTitle.ifBlank { "New Clinical Diagnosis" },
                     categorySystem = categorySystem.ifBlank { "Internal Medicine" },
-                    clinicalNotesAndProtocol = clinicalNotesAndProtocol.ifBlank { "Monitor vitals & symptomatic care" }
+                    clinicalNotesAndProtocol = clinicalNotesAndProtocol.ifBlank { "Monitor vitals & symptomatic care" },
+                    lastModifiedEpochMs = nowMs
                 )
                 listOf(created) + state.symptomsDxDatabase
             }
@@ -689,7 +1225,12 @@ class MedGlassViewModel : ViewModel() {
     }
 
     fun updateClinicProfile(transform: (ClinicProfile) -> ClinicProfile) {
-        _uiState.update { it.copy(clinicProfile = transform(it.clinicProfile)) }
+        val nowMs = System.currentTimeMillis()
+        _uiState.update {
+            it.copy(
+                clinicProfile = transform(it.clinicProfile).copy(lastModifiedEpochMs = nowMs)
+            )
+        }
     }
 
     // Client Database Import & Export Operations
@@ -737,37 +1278,35 @@ class MedGlassViewModel : ViewModel() {
         }
 
         _uiState.update { state ->
-            val updatedRecords = payload.patientRecords?.let { incoming ->
-                when (importMode) {
-                    DatabaseImportMode.REPLACE -> incoming
-                    DatabaseImportMode.MERGE -> mergePatientRecords(state.patientRecords, incoming)
+            when (importMode) {
+                DatabaseImportMode.REPLACE -> {
+                    state.copy(
+                        patientRecords = payload.patientRecords ?: state.patientRecords,
+                        drugDirectory = payload.drugDirectory ?: state.drugDirectory,
+                        symptomsDxDatabase = payload.symptomsDxDatabase ?: state.symptomsDxDatabase,
+                        clinicProfile = payload.clinicProfile ?: state.clinicProfile,
+                        isRawDatabaseDialogOpen = false,
+                        statusBannerMessage = "Imported ${payload.summaryDescription} (${importMode.label})"
+                    )
                 }
-            } ?: state.patientRecords
-
-            val updatedDrugs = payload.drugDirectory?.let { incoming ->
-                when (importMode) {
-                    DatabaseImportMode.REPLACE -> incoming
-                    DatabaseImportMode.MERGE -> mergeDrugItems(state.drugDirectory, incoming)
+                DatabaseImportMode.MERGE -> {
+                    val smartMerge = VaultDatabaseSerializer.smartTimestampMergePayload(
+                        currentRecords = state.patientRecords,
+                        currentDrugs = state.drugDirectory,
+                        currentSymptomsDx = state.symptomsDxDatabase,
+                        currentProfile = state.clinicProfile,
+                        incoming = payload
+                    )
+                    state.copy(
+                        patientRecords = smartMerge.patientRecords,
+                        drugDirectory = smartMerge.drugDirectory,
+                        symptomsDxDatabase = smartMerge.symptomsDxDatabase,
+                        clinicProfile = smartMerge.clinicProfile,
+                        isRawDatabaseDialogOpen = false,
+                        statusBannerMessage = "Smart Merged ${payload.summaryDescription} (${smartMerge.summaryText})"
+                    )
                 }
-            } ?: state.drugDirectory
-
-            val updatedSymptoms = payload.symptomsDxDatabase?.let { incoming ->
-                when (importMode) {
-                    DatabaseImportMode.REPLACE -> incoming
-                    DatabaseImportMode.MERGE -> mergeSymptomsDx(state.symptomsDxDatabase, incoming)
-                }
-            } ?: state.symptomsDxDatabase
-
-            val updatedClinic = payload.clinicProfile ?: state.clinicProfile
-
-            state.copy(
-                patientRecords = updatedRecords,
-                drugDirectory = updatedDrugs,
-                symptomsDxDatabase = updatedSymptoms,
-                clinicProfile = updatedClinic,
-                isRawDatabaseDialogOpen = false,
-                statusBannerMessage = "Imported ${payload.summaryDescription} (${importMode.label})"
-            )
+            }
         }
 
         persistCurrentVault(context)
@@ -889,72 +1428,6 @@ class MedGlassViewModel : ViewModel() {
 
     fun dismissStatusBanner() {
         _uiState.update { it.copy(statusBannerMessage = null) }
-    }
-
-    private fun mergePatientRecords(
-        existing: List<PatientRecord>,
-        incoming: List<PatientRecord>
-    ): List<PatientRecord> {
-        val byId = existing.associateBy { it.id }.toMutableMap()
-        val orderedIds = existing.map { it.id }.toMutableList()
-        val prependedIds = mutableListOf<String>()
-
-        incoming.forEach { rec ->
-            if (byId.containsKey(rec.id)) {
-                byId[rec.id] = rec
-            } else {
-                byId[rec.id] = rec
-                prependedIds.add(rec.id)
-            }
-        }
-        return (prependedIds + orderedIds).distinct().mapNotNull { byId[it] }
-    }
-
-    private fun mergeDrugItems(
-        existing: List<DrugItem>,
-        incoming: List<DrugItem>
-    ): List<DrugItem> {
-        val byId = existing.associateBy { it.id }.toMutableMap()
-        val orderedIds = existing.map { it.id }.toMutableList()
-        val prependedIds = mutableListOf<String>()
-
-        incoming.forEach { drug ->
-            val matchKey = byId.keys.firstOrNull { key ->
-                key.equals(drug.id, ignoreCase = true) ||
-                    byId[key]?.name?.equals(drug.name, ignoreCase = true) == true
-            }
-            if (matchKey != null) {
-                byId[matchKey] = drug.copy(id = matchKey)
-            } else {
-                byId[drug.id] = drug
-                prependedIds.add(drug.id)
-            }
-        }
-        return (prependedIds + orderedIds).distinct().mapNotNull { byId[it] }
-    }
-
-    private fun mergeSymptomsDx(
-        existing: List<SymptomDiagnosisEntry>,
-        incoming: List<SymptomDiagnosisEntry>
-    ): List<SymptomDiagnosisEntry> {
-        val byId = existing.associateBy { it.id }.toMutableMap()
-        val orderedIds = existing.map { it.id }.toMutableList()
-        val prependedIds = mutableListOf<String>()
-
-        incoming.forEach { entry ->
-            val matchKey = byId.keys.firstOrNull { key ->
-                key.equals(entry.id, ignoreCase = true) ||
-                    (byId[key]?.code?.equals(entry.code, ignoreCase = true) == true &&
-                        byId[key]?.diagnosisTitle?.equals(entry.diagnosisTitle, ignoreCase = true) == true)
-            }
-            if (matchKey != null) {
-                byId[matchKey] = entry.copy(id = matchKey)
-            } else {
-                byId[entry.id] = entry
-                prependedIds.add(entry.id)
-            }
-        }
-        return (prependedIds + orderedIds).distinct().mapNotNull { byId[it] }
     }
 }
 

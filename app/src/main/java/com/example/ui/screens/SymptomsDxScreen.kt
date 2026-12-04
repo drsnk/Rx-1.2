@@ -44,6 +44,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -244,12 +246,22 @@ fun SymptomsDxScreen(
 
                 HorizontalDivider(thickness = 1.2.dp, color = obsidian.gridLineColor)
 
+                val columnRuleColor = obsidian.gridLineColor
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
+                        .drawBehind {
+                            val totalW = 0.85f + 1.2f + 1.05f + 1.15f
+                            val x1 = size.width * (0.85f / totalW)
+                            val x2 = size.width * ((0.85f + 1.2f) / totalW)
+                            val x3 = size.width * ((0.85f + 1.2f + 1.05f) / totalW)
+                            drawLine(columnRuleColor, Offset(x1, 0f), Offset(x1, size.height), strokeWidth = 1.dp.toPx())
+                            drawLine(columnRuleColor, Offset(x2, 0f), Offset(x2, size.height), strokeWidth = 1.dp.toPx())
+                            drawLine(columnRuleColor, Offset(x3, 0f), Offset(x3, size.height), strokeWidth = 1.dp.toPx())
+                        }
                         .testTag("symptoms_dx_table")
                 ) {
-                    itemsIndexed(filteredEntries, key = { _, item -> item.id }) { index, entry ->
+                    itemsIndexed(filteredEntries, key = { _, item -> item.id }, contentType = { _, _ -> "symptom_dx_row" }) { index, entry ->
                         val rowBg = if (index % 2 == 0) {
                             Color.Transparent
                         } else {
@@ -259,7 +271,6 @@ fun SymptomsDxScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(IntrinsicSize.Min)
                                 .background(rowBg)
                                 .clickable { onEditEntry(entry) }
                                 .testTag("symptom_dx_row_${entry.id}"),

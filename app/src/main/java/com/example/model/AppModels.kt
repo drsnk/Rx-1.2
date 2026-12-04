@@ -60,6 +60,13 @@ enum class PrescriptionPageSize(
     )
 }
 
+enum class ObsidianBaseTheme(val title: String, val isDarkPalette: Boolean) {
+    DARK("Dark", true),
+    LIGHT("Light", false),
+    SOURCE_TEMPLATE("Original", true),
+    SEPIA("Warm", false)
+}
+
 enum class ObsidianAccentPreset(
     val label: String,
     val darkAccentHex: Long,
@@ -67,40 +74,48 @@ enum class ObsidianAccentPreset(
     val darkSoftBgHex: Long,
     val lightSoftBgHex: Long
 ) {
-    AMETHYST(
-        label = "Obsidian Purple",
-        darkAccentHex = 0xFF8A6CF5,
-        lightAccentHex = 0xFF6B4EE6,
-        darkSoftBgHex = 0xFF28223D,
-        lightSoftBgHex = 0xFFEDE8FC
-    ),
-    GRAPHITE(
-        label = "Minimal Graphite",
-        darkAccentHex = 0xFFD4D4D8,
-        lightAccentHex = 0xFF27272A,
-        darkSoftBgHex = 0xFF2C2C30,
-        lightSoftBgHex = 0xFFE4E4E7
-    ),
-    AMBER_GOLD(
-        label = "Vault Amber",
-        darkAccentHex = 0xFFE5A93C,
-        lightAccentHex = 0xFFB87A14,
-        darkSoftBgHex = 0xFF33291A,
-        lightSoftBgHex = 0xFFF9EEDB
+    TEMPLATE_CYAN(
+        label = "Teal",
+        darkAccentHex = 0xFF5CA8AF,
+        lightAccentHex = 0xFF2F757C,
+        darkSoftBgHex = 0xFF21383D,
+        lightSoftBgHex = 0xFFDDEAEB
     ),
     SAGE_LEAF(
-        label = "Clinical Sage",
-        darkAccentHex = 0xFF56B886,
-        lightAccentHex = 0xFF288256,
-        darkSoftBgHex = 0xFF1C2E24,
-        lightSoftBgHex = 0xFFE3F3EA
+        label = "Sage",
+        darkAccentHex = 0xFF6BAF8D,
+        lightAccentHex = 0xFF3B7A5A,
+        darkSoftBgHex = 0xFF22362E,
+        lightSoftBgHex = 0xFFDCEBE3
+    ),
+    AMETHYST(
+        label = "Lavender",
+        darkAccentHex = 0xFF8F84C2,
+        lightAccentHex = 0xFF5D5394,
+        darkSoftBgHex = 0xFF2B283C,
+        lightSoftBgHex = 0xFFE4E1F0
+    ),
+    AMBER_GOLD(
+        label = "Amber",
+        darkAccentHex = 0xFFC89B57,
+        lightAccentHex = 0xFF8F6524,
+        darkSoftBgHex = 0xFF352C20,
+        lightSoftBgHex = 0xFFEDE3D2
+    ),
+    GRAPHITE(
+        label = "Slate",
+        darkAccentHex = 0xFF8FA0B0,
+        lightAccentHex = 0xFF4A5866,
+        darkSoftBgHex = 0xFF2A3139,
+        lightSoftBgHex = 0xFFE0E5E9
     )
 }
 
 data class ObsidianThemeConfig(
-    val accentPreset: ObsidianAccentPreset = ObsidianAccentPreset.AMETHYST,
+    val baseTheme: ObsidianBaseTheme = ObsidianBaseTheme.DARK,
+    val accentPreset: ObsidianAccentPreset = ObsidianAccentPreset.TEMPLATE_CYAN,
     val highContrastBorders: Boolean = false,
-    val showFrontmatterHeader: Boolean = true
+    val showFrontmatterHeader: Boolean = false
 )
 
 data class MenuBarPosition(
@@ -142,7 +157,8 @@ data class PatientRecord(
     val prescriptionSummary: String,
     val labWorksSummary: String = "CBC, CRP",
     val contact: String = "",
-    val address: String = ""
+    val address: String = "",
+    val lastModifiedEpochMs: Long = 1764800000000L
 )
 
 data class DrugItem(
@@ -150,7 +166,8 @@ data class DrugItem(
     val name: String,
     val strengthAndForm: String,
     val defaultDosage: String,
-    val categoryAndNotes: String
+    val categoryAndNotes: String,
+    val lastModifiedEpochMs: Long = 1764800000000L
 )
 
 data class SymptomDiagnosisEntry(
@@ -159,7 +176,8 @@ data class SymptomDiagnosisEntry(
     val symptomCluster: String,
     val diagnosisTitle: String,
     val categorySystem: String,
-    val clinicalNotesAndProtocol: String
+    val clinicalNotesAndProtocol: String,
+    val lastModifiedEpochMs: Long = 1764800000000L
 )
 
 data class ClinicProfile(
@@ -167,7 +185,56 @@ data class ClinicProfile(
     val signatureSealText: String = "SEAL #MD-98210",
     val hospitalName: String = "OBSIDIAN CLINICAL MEDICAL CENTER",
     val address: String = "742 Evergreen Clinical Plaza, Suite 400",
-    val contact: String = "+1 (555) 234-8900 • rx@obsidianclinic.org"
+    val contact: String = "+1 (555) 234-8900 • rx@obsidianclinic.org",
+    val lastModifiedEpochMs: Long = 1764800000000L
+)
+
+enum class ServerlessSyncChannel(
+    val shortTitle: String,
+    val subtitle: String
+) {
+    WIFI_P2P(
+        shortTitle = "Wi-Fi / Hotspot P2P",
+        subtitle = "Zero-PIN automatic local network discovery & instant 1-RTT bi-directional merge"
+    ),
+    LINKED_FILE(
+        shortTitle = "Linked Vault File",
+        subtitle = "Auto-sync with a shared local .JSON vault file in device storage"
+    ),
+    QR_DELTA(
+        shortTitle = "Offline QR Delta",
+        subtitle = "Air-gapped optical QR code & compact delta token transfer"
+    )
+}
+
+enum class QrDeltaScope(
+    val label: String,
+    val description: String
+) {
+    RECENT_RECORDS(
+        label = "Recent Records + Profile",
+        description = "Latest 8 patient records & clinic seal profile"
+    ),
+    DRUG_FORMULARY(
+        label = "Custom Drugs Delta",
+        description = "Latest 12 drug formulary items"
+    ),
+    CUSTOM_PROTOCOLS(
+        label = "Recent Dx Protocols",
+        description = "Recently added or edited diagnosis protocols"
+    )
+}
+
+data class DiscoveredSyncPeer(
+    val deviceId: String,
+    val deviceName: String,
+    val ipAddress: String,
+    val tcpPort: Int,
+    val recordsCount: Int,
+    val drugsCount: Int,
+    val symptomsDxCount: Int,
+    val vaultRevisionEpochMs: Long,
+    val lastSeenEpochMs: Long
 )
 
 enum class DatabaseScope(
@@ -217,7 +284,7 @@ enum class DatabaseImportMode(
 ) {
     MERGE(
         label = "Merge & Append",
-        description = "Update matching IDs and append new entries to current data"
+        description = "Smart timestamp merge keeping newest edits and additions"
     ),
     REPLACE(
         label = "Replace Database",

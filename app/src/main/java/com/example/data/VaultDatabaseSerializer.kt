@@ -25,9 +25,20 @@ data class ParsedDatabasePayload(
             clinicProfile == null
 }
 
+data class SmartVaultMergeResult(
+    val patientRecords: List<PatientRecord>,
+    val drugDirectory: List<DrugItem>,
+    val symptomsDxDatabase: List<SymptomDiagnosisEntry>,
+    val clinicProfile: ClinicProfile,
+    val addedCount: Int,
+    val updatedCount: Int,
+    val summaryText: String
+)
+
 object VaultDatabaseSerializer {
 
     private const val LOCAL_VAULT_FILENAME = "medglass_active_client_vault_v2.json"
+    private const val DEFAULT_BASELINE_EPOCH_MS = 1764800000000L
 
     fun exportDatabase(
         scope: DatabaseScope,
@@ -152,6 +163,155 @@ object VaultDatabaseSerializer {
                 file.delete()
             }
         }
+    }
+
+    /**
+     * Smart Timestamp Merge Engine:
+     * Merges an incoming [ParsedDatabasePayload] with the current local vault state by comparing
+     * `lastModifiedEpochMs` on each matching ID / key, keeping the newest edits and appending all unique additions.
+     */
+    fun smartTimestampMergePayload(
+        currentRecords: List<PatientRecord>,
+        currentDrugs: List<DrugItem>,
+        currentSymptomsDx: List<SymptomDiagnosisEntry>,
+        currentProfile: ClinicProfile,
+        incoming: ParsedDatabasePayload
+    ): SmartVaultMergeResult {
+        var addedTotal = 0
+        var updatedTotal = 0
+        val diffLabels = mutableListOf<String>()
+
+        // 1. Merge Patient Records
+        val mergedRecords = if (incoming.patientRecords != null) {
+            val byId = currentRecords.associateBy { it.id }.toMutableMap()
+            val orderedIds = currentRecords.map { it.id }.toMutableList()
+            val prependedIds = mutableListOf<String>()
+            var recAdded = 0
+            var recUpdated = 0
+
+            incoming.patientRecords.forEach { inc ->
+                val existing = byId[inc.id]
+                if (existing == null) {
+                    byId[inc.id] = inc
+                    prependedIds.add(inc.id)
+                    recAdded++
+                } else if (existing != inc) {
+                    if (inc.lastModifiedEpochMs >= existing.lastModifiedEpochMs) {
+                        byId[inc.id] = inc
+                        recUpdated++
+                    }
+                }
+            }
+            addedTotal += recAdded
+            updatedTotal += recUpdated
+            if (recAdded > 0 || recUpdated > 0) {
+                diffLabels.add("Records (+$recAdded / ~$recUpdated)")
+            }
+            (prependedIds + orderedIds).distinct().mapNotNull { byId[it] }
+        } else {
+            currentRecords
+        }
+
+        // 2. Merge Drug Directory
+        val mergedDrugs = if (incoming.drugDirectory != null) {
+            val byId = currentDrugs.associateBy { it.id }.toMutableMap()
+            val orderedIds = currentDrugs.map { it.id }.toMutableList()
+            val prependedIds = mutableListOf<String>()
+            var drugAdded = 0
+            var drugUpdated = 0
+
+            incoming.drugDirectory.forEach { inc ->
+                val matchKey = byId.keys.firstOrNull { key ->
+                    key.equals(inc.id, ignoreCase = true) ||
+                        byId[key]?.name?.equals(inc.name, ignoreCase = true) == true
+                }
+                if (matchKey == null) {
+                    byId[inc.id] = inc
+                    prependedIds.add(inc.id)
+                    drugAdded++
+                } else {
+                    val existing = byId[matchKey]!!
+                    val normalizedInc = inc.copy(id = matchKey)
+                    if (existing != normalizedInc && normalizedInc.lastModifiedEpochMs >= existing.lastModifiedEpochMs) {
+                        byId[matchKey] = normalizedInc
+                        drugUpdated++
+                    }
+                }
+            }
+            addedTotal += drugAdded
+            updatedTotal += drugUpdated
+            if (drugAdded > 0 || drugUpdated > 0) {
+                diffLabels.add("Drugs (+$drugAdded / ~$drugUpdated)")
+            }
+            (prependedIds + orderedIds).distinct().mapNotNull { byId[it] }
+        } else {
+            currentDrugs
+        }
+
+        // 3. Merge Symptoms & Diagnosis Protocols
+        val mergedSymptoms = if (incoming.symptomsDxDatabase != null) {
+            val byId = currentSymptomsDx.associateBy { it.id }.toMutableMap()
+            val orderedIds = currentSymptomsDx.map { it.id }.toMutableList()
+            val prependedIds = mutableListOf<String>()
+            var sdxAdded = 0
+            var sdxUpdated = 0
+
+            incoming.symptomsDxDatabase.forEach { inc ->
+                val matchKey = byId.keys.firstOrNull { key ->
+                    key.equals(inc.id, ignoreCase = true) ||
+                        (byId[key]?.code?.equals(inc.code, ignoreCase = true) == true &&
+                            byId[key]?.diagnosisTitle?.equals(inc.diagnosisTitle, ignoreCase = true) == true)
+                }
+                if (matchKey == null) {
+                    byId[inc.id] = inc
+                    prependedIds.add(inc.id)
+                    sdxAdded++
+                } else {
+                    val existing = byId[matchKey]!!
+                    val normalizedInc = inc.copy(id = matchKey)
+                    if (existing != normalizedInc && normalizedInc.lastModifiedEpochMs >= existing.lastModifiedEpochMs) {
+                        byId[matchKey] = normalizedInc
+                        sdxUpdated++
+                    }
+                }
+            }
+            addedTotal += sdxAdded
+            updatedTotal += sdxUpdated
+            if (sdxAdded > 0 || sdxUpdated > 0) {
+                diffLabels.add("Dx (+$sdxAdded / ~$sdxUpdated)")
+            }
+            (prependedIds + orderedIds).distinct().mapNotNull { byId[it] }
+        } else {
+            currentSymptomsDx
+        }
+
+        // 4. Merge Clinic Profile
+        val mergedProfile = if (incoming.clinicProfile != null &&
+            incoming.clinicProfile != currentProfile &&
+            incoming.clinicProfile.lastModifiedEpochMs >= currentProfile.lastModifiedEpochMs
+        ) {
+            updatedTotal++
+            diffLabels.add("Clinic Profile updated")
+            incoming.clinicProfile
+        } else {
+            currentProfile
+        }
+
+        val summary = if (diffLabels.isEmpty()) {
+            "All databases already up-to-date (0 changes)"
+        } else {
+            diffLabels.joinToString(" • ")
+        }
+
+        return SmartVaultMergeResult(
+            patientRecords = mergedRecords,
+            drugDirectory = mergedDrugs,
+            symptomsDxDatabase = mergedSymptoms,
+            clinicProfile = mergedProfile,
+            addedCount = addedTotal,
+            updatedCount = updatedTotal,
+            summaryText = summary
+        )
     }
 
     private fun parseJsonObjectPayload(
@@ -361,6 +521,7 @@ object VaultDatabaseSerializer {
             put("hospitalName", profile.hospitalName)
             put("address", profile.address)
             put("contact", profile.contact)
+            put("lastModifiedEpochMs", profile.lastModifiedEpochMs)
         }
     }
 
@@ -371,7 +532,8 @@ object VaultDatabaseSerializer {
             signatureSealText = obj.optString("signatureSealText", defaults.signatureSealText).ifBlank { defaults.signatureSealText },
             hospitalName = obj.optString("hospitalName", defaults.hospitalName).ifBlank { defaults.hospitalName },
             address = obj.optString("address", defaults.address).ifBlank { defaults.address },
-            contact = obj.optString("contact", defaults.contact).ifBlank { defaults.contact }
+            contact = obj.optString("contact", defaults.contact).ifBlank { defaults.contact },
+            lastModifiedEpochMs = obj.optLong("lastModifiedEpochMs", DEFAULT_BASELINE_EPOCH_MS)
         )
     }
 
@@ -391,6 +553,7 @@ object VaultDatabaseSerializer {
                     put("labWorksSummary", rec.labWorksSummary)
                     put("contact", rec.contact)
                     put("address", rec.address)
+                    put("lastModifiedEpochMs", rec.lastModifiedEpochMs)
                 }
             )
         }
@@ -414,7 +577,8 @@ object VaultDatabaseSerializer {
                     prescriptionSummary = obj.optString("prescriptionSummary").ifBlank { "Observed" },
                     labWorksSummary = obj.optString("labWorksSummary").ifBlank { "CBC, Routine Panel" },
                     contact = obj.optString("contact"),
-                    address = obj.optString("address")
+                    address = obj.optString("address"),
+                    lastModifiedEpochMs = obj.optLong("lastModifiedEpochMs", DEFAULT_BASELINE_EPOCH_MS)
                 )
             )
         }
@@ -431,6 +595,7 @@ object VaultDatabaseSerializer {
                     put("strengthAndForm", drug.strengthAndForm)
                     put("defaultDosage", drug.defaultDosage)
                     put("categoryAndNotes", drug.categoryAndNotes)
+                    put("lastModifiedEpochMs", drug.lastModifiedEpochMs)
                 }
             )
         }
@@ -448,7 +613,8 @@ object VaultDatabaseSerializer {
                     name = obj.optString("name").ifBlank { "Unnamed Drug" },
                     strengthAndForm = obj.optString("strengthAndForm").ifBlank { "Standard Form" },
                     defaultDosage = obj.optString("defaultDosage").ifBlank { "As directed" },
-                    categoryAndNotes = obj.optString("categoryAndNotes").ifBlank { "Clinical Formulary" }
+                    categoryAndNotes = obj.optString("categoryAndNotes").ifBlank { "Clinical Formulary" },
+                    lastModifiedEpochMs = obj.optLong("lastModifiedEpochMs", DEFAULT_BASELINE_EPOCH_MS)
                 )
             )
         }
@@ -466,6 +632,7 @@ object VaultDatabaseSerializer {
                     put("diagnosisTitle", entry.diagnosisTitle)
                     put("categorySystem", entry.categorySystem)
                     put("clinicalNotesAndProtocol", entry.clinicalNotesAndProtocol)
+                    put("lastModifiedEpochMs", entry.lastModifiedEpochMs)
                 }
             )
         }
@@ -484,7 +651,8 @@ object VaultDatabaseSerializer {
                     symptomCluster = obj.optString("symptomCluster").ifBlank { "Clinical symptoms" },
                     diagnosisTitle = obj.optString("diagnosisTitle").ifBlank { "Clinical Diagnosis" },
                     categorySystem = obj.optString("categorySystem").ifBlank { "General Medicine" },
-                    clinicalNotesAndProtocol = obj.optString("clinicalNotesAndProtocol").ifBlank { "Standard protocol" }
+                    clinicalNotesAndProtocol = obj.optString("clinicalNotesAndProtocol").ifBlank { "Standard protocol" },
+                    lastModifiedEpochMs = obj.optLong("lastModifiedEpochMs", DEFAULT_BASELINE_EPOCH_MS)
                 )
             )
         }

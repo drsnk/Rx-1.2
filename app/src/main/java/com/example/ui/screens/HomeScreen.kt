@@ -108,12 +108,30 @@ fun HomeScreen(
     val scrollState = rememberScrollState()
     val (startPad, endPad) = rememberResponsiveMenuPadding(dockSide)
 
-    val suggestionReport = remember(formState, temperatureUnit, quickSymptomsDx, quickDrugs) {
+    var isLogicEngineExpanded by remember { mutableStateOf(false) }
+
+    val suggestionReport = remember(
+        isLogicEngineExpanded,
+        formState.chiefComplaint,
+        formState.diagnosis,
+        formState.prescription,
+        formState.labWorks,
+        formState.age,
+        formState.gender,
+        formState.weight,
+        formState.bp,
+        formState.hr,
+        formState.temp,
+        formState.spo2,
+        temperatureUnit,
+        quickSymptomsDx,
+        quickDrugs
+    ) {
         ClinicalSuggestionEngine.evaluate(
             form = formState,
             temperatureUnit = temperatureUnit,
-            symptomsDxDatabase = quickSymptomsDx,
-            drugDirectory = quickDrugs
+            symptomsDxDatabase = if (isLogicEngineExpanded) quickSymptomsDx else quickSymptomsDx.take(40),
+            drugDirectory = if (isLogicEngineExpanded) quickDrugs else quickDrugs.take(15)
         )
     }
 
@@ -557,7 +575,6 @@ fun HomeScreen(
         }
 
         // COLLAPSIBLE LOGIC ENGINE SECTION AT THE END OF THE HOME PAGE (Collapsed / Hidden by default)
-        var isLogicEngineExpanded by remember { mutableStateOf(false) }
         val topMatch = suggestionReport.diagnosisSuggestions.firstOrNull()
 
         Spacer(modifier = Modifier.height(10.dp))

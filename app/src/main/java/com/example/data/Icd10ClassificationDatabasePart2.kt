@@ -12,8 +12,12 @@ object Icd10ClassificationDatabase {
         val protocol: String
     )
 
+    private val cachedAllEntries: List<SymptomDiagnosisEntry> by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        Icd10ClassificationDatabasePart1.entriesPart1() + entriesPart2()
+    }
+
     fun allEntries(): List<SymptomDiagnosisEntry> {
-        return Icd10ClassificationDatabasePart1.entriesPart1() + entriesPart2()
+        return cachedAllEntries
     }
 
     private fun entriesPart2(): List<SymptomDiagnosisEntry> {
