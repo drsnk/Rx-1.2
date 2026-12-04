@@ -1,0 +1,6 @@
+{
+  "name": "MedGlass Rx",
+  "description": "Clinical prescription pad, patient records, and drug directory with a Liquid Glass interface and swipeable vertical menu bar.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

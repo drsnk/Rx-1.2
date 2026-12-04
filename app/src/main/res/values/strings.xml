@@ -1,0 +1,30 @@
+<resources>
+    <string name="app_name">MedGlass Rx</string>
+    <string name="section_home">HOME</string>
+    <string name="section_records">RECORDS</string>
+    <string name="section_drugs">DRUGS</string>
+    <string name="section_symptoms_dx">DX &amp; CO</string>
+    <string name="section_settings">SETTINGS</string>
+    <string name="title_patient_records">Patient Records</string>
+    <string name="title_drug_directory">Drug Directory</string>
+    <string name="title_symptoms_dx_db">Symptoms &amp; Diagnosis DB</string>
+    <string name="title_settings">Settings &amp; Glass Studio</string>
+    <string name="label_name">Name:</string>
+    <string name="label_date">Date:</string>
+    <string name="label_age">Age:</string>
+    <string name="label_gender">Gender:</string>
+    <string name="label_weight">Weight:</string>
+    <string name="label_bp">BP:</string>
+    <string name="label_hr">HR:</string>
+    <string name="label_temp">Temp:</string>
+    <string name="label_spo2">SpO2:</string>
+    <string name="label_co">C/o:</string>
+    <string name="label_dx">Dx:</string>
+    <string name="label_rx">Rx:</string>
+    <string name="label_signature_seal">Signature/Seal</string>
+    <string name="cd_toggle_theme">Toggle Light or Dark theme</string>
+    <string name="cd_open_glass_tuner">Open iOS Liquid Glass Tuner</string>
+    <string name="cd_edit_action">Add or edit entry</string>
+    <string name="cd_search_action">Toggle search filter</string>
+    <string name="cd_vertical_menu">Swipe up or down to switch sections, or drag horizontally to move menu bar</string>
+</resources>
