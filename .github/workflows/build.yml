@@ -26,26 +26,32 @@ jobs:
           distribution: "temurin"
           java-version: "17"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK Platform 35 & Build Tools
+      - name: Configure Pre-installed Android SDK & Platform 35
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
 
-      - name: Prepare environment, keystore, and public Maven versions for GitHub cloud runner
-        run: |
-          # 1. Ensure .env exists for Secrets Gradle Plugin
-          if [ ! -f .env ]; then
-            if [ -f .env.example ]; then
-              cp .env.example .env
-            else
-              touch .env
-            fi
+          SDKMANAGER="$(find "$SDK_DIR/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            mkdir -p "$SDK_DIR/cmdline-tools"
+            curl -sSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o /tmp/cmdline-tools.zip
+            unzip -q /tmp/cmdline-tools.zip -d /tmp/cmdline-extract
+            rm -rf "$SDK_DIR/cmdline-tools/latest"
+            mv /tmp/cmdline-extract/cmdline-tools "$SDK_DIR/cmdline-tools/latest"
+            rm -f /tmp/cmdline-tools.zip
+            SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
           fi
 
-          # 2. Generate debug.keystore (gitignored in repo) so APK signing succeeds
+          chmod +x "$SDKMANAGER"
+          set +o pipefail
+          yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses > /dev/null 2>&1 || true
+          set -o pipefail
+          "$SDKMANAGER" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Prepare keystore and public Gradle/Maven configuration
+        run: |
+          # 1. Generate debug.keystore (gitignored in repo) so APK signing succeeds
           if [ ! -f debug.keystore ]; then
             keytool -genkeypair -v \
               -keystore debug.keystore \
@@ -58,7 +64,48 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-          # 3. Normalize gradle-wrapper.properties to public Gradle 8.11.1
+          # 2. Ensure AndroidX & clean CI flags in gradle.properties
+          cat << 'EOF' > gradle.properties
+          org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8
+          org.gradle.parallel=true
+          kotlin.code.style=official
+          android.useAndroidX=true
+          android.nonTransitiveRClass=true
+          org.gradle.caching=true
+          org.gradle.configuration-cache=false
+          org.gradle.workers.max=4
+          EOF
+
+          # 3. Clean settings.gradle.kts compatible with Gradle 8.11.1
+          cat << 'EOF' > settings.gradle.kts
+          pluginManagement {
+            repositories {
+              google {
+                content {
+                  includeGroupByRegex("com\\.android.*")
+                  includeGroupByRegex("com\\.google.*")
+                  includeGroupByRegex("androidx.*")
+                }
+              }
+              mavenCentral()
+              gradlePluginPortal()
+            }
+          }
+
+          dependencyResolutionManagement {
+            repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+            repositories {
+              google()
+              mavenCentral()
+            }
+          }
+
+          rootProject.name = "MedGlass Rx"
+          include(":app")
+          EOF
+
+          # 4. Normalize gradle-wrapper.properties to public Gradle 8.11.1
+          mkdir -p gradle/wrapper
           cat << 'EOF' > gradle/wrapper/gradle-wrapper.properties
           distributionBase=GRADLE_USER_HOME
           distributionPath=wrapper/dists
@@ -69,7 +116,7 @@ jobs:
           zipStorePath=wrapper/dists
           EOF
 
-          # 4. Normalize gradle/libs.versions.toml to public Google Maven / Maven Central versions
+          # 5. Normalize gradle/libs.versions.toml to public Google Maven / Maven Central versions
           cat << 'EOF' > gradle/libs.versions.toml
           [versions]
           agp = "8.7.3"
@@ -89,7 +136,6 @@ jobs:
           core = "1.6.1"
           runner = "1.6.2"
           robolectric = "4.14.1"
-          secretsGradlePlugin = "2.0.1"
 
           [libraries]
           androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -121,26 +167,23 @@ jobs:
           android-application = { id = "com.android.application", version.ref = "agp" }
           kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
           kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
-          secrets = { id = "com.google.android.libraries.mapsplatform.secrets-gradle-plugin", version.ref = "secretsGradlePlugin" }
           EOF
 
-          # 5. Update root build.gradle.kts for public AGP 8.7.3 + Kotlin 2.0.21
+          # 6. Update root build.gradle.kts for public AGP 8.7.3 + Kotlin 2.0.21
           cat << 'EOF' > build.gradle.kts
           plugins {
             alias(libs.plugins.android.application) apply false
             alias(libs.plugins.kotlin.android) apply false
             alias(libs.plugins.kotlin.compose) apply false
-            alias(libs.plugins.secrets) apply false
           }
           EOF
 
-          # 6. Update app/build.gradle.kts for public SDK 35 & AGP 8.7.3
+          # 7. Update app/build.gradle.kts for public SDK 35 & AGP 8.7.3
           cat << 'EOF' > app/build.gradle.kts
           plugins {
             alias(libs.plugins.android.application)
             alias(libs.plugins.kotlin.android)
             alias(libs.plugins.kotlin.compose)
-            alias(libs.plugins.secrets)
           }
 
           android {
@@ -211,12 +254,6 @@ jobs:
             }
           }
 
-          secrets {
-            propertiesFileName = ".env"
-            defaultPropertiesFileName = ".env.example"
-            ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
-          }
-
           dependencies {
             implementation(platform(libs.androidx.compose.bom))
             implementation(libs.androidx.activity.compose)
@@ -255,7 +292,7 @@ jobs:
 
       - name: Compile Signed Debug APK
         run: |
-          gradle :app:assembleDebug --no-daemon --stacktrace
+          gradle :app:assembleDebug --no-daemon --no-configuration-cache --stacktrace
           cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/MedGlass-Rx.apk
           ls -lh app/build/outputs/apk/debug/
 
