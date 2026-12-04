@@ -51,11 +51,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.AppSection
 import com.example.model.ClinicProfile
+import com.example.model.DatabaseExportFormat
+import com.example.model.DatabaseImportMode
+import com.example.model.DatabaseScope
 import com.example.model.MenuBarPosition
 import com.example.model.MenuDockSide
 import com.example.model.ObsidianAccentPreset
 import com.example.model.ObsidianThemeConfig
 import com.example.model.TemperatureUnit
+import com.example.ui.components.ClientDatabaseManagerCard
 import com.example.ui.components.ObsidianBlockContainer
 import com.example.ui.components.rememberResponsiveMenuPadding
 import com.example.ui.components.tabIcon
@@ -74,6 +78,11 @@ fun SettingsScreen(
     showMenuBarText: Boolean,
     showGridLinesOnPad: Boolean,
     clinicProfile: ClinicProfile,
+    selectedDatabaseScope: DatabaseScope,
+    selectedImportMode: DatabaseImportMode,
+    recordsCount: Int,
+    drugsCount: Int,
+    symptomsDxCount: Int,
     onSetDarkMode: (Boolean) -> Unit,
     onSetTemperatureUnit: (TemperatureUnit) -> Unit,
     onUpdateObsidianTheme: ((ObsidianThemeConfig) -> ObsidianThemeConfig) -> Unit,
@@ -82,6 +91,14 @@ fun SettingsScreen(
     onToggleMenuBarText: (Boolean) -> Unit,
     onToggleGridLinesOnPad: (Boolean) -> Unit,
     onUpdateClinicProfile: ((ClinicProfile) -> ClinicProfile) -> Unit,
+    onSelectDatabaseScope: (DatabaseScope) -> Unit,
+    onSelectImportMode: (DatabaseImportMode) -> Unit,
+    onImportDatabaseFromFile: (DatabaseScope) -> Unit,
+    onExportDatabaseToFile: (DatabaseScope, DatabaseExportFormat) -> Unit,
+    onShareDatabase: (DatabaseScope, DatabaseExportFormat) -> Unit,
+    onOpenRawDatabaseModal: (DatabaseScope, DatabaseExportFormat) -> Unit,
+    onClearDatabaseScope: (DatabaseScope) -> Unit,
+    onRestoreDefaultsScope: (DatabaseScope) -> Unit,
     onJumpToSection: (AppSection) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -126,6 +143,23 @@ fun SettingsScreen(
                 fontWeight = FontWeight.Bold
             )
         }
+
+        // CARD 0: CLIENT DATABASE IMPORT & EXPORT VAULT MANAGER
+        ClientDatabaseManagerCard(
+            selectedScope = selectedDatabaseScope,
+            selectedImportMode = selectedImportMode,
+            recordsCount = recordsCount,
+            drugsCount = drugsCount,
+            symptomsDxCount = symptomsDxCount,
+            onSelectScope = onSelectDatabaseScope,
+            onSelectImportMode = onSelectImportMode,
+            onImportFromFile = onImportDatabaseFromFile,
+            onExportToFile = onExportDatabaseToFile,
+            onShareDatabase = onShareDatabase,
+            onOpenRawDatabaseModal = onOpenRawDatabaseModal,
+            onClearDatabaseScope = onClearDatabaseScope,
+            onRestoreDefaultsScope = onRestoreDefaultsScope
+        )
 
         // CARD 1: CLINICAL VITALS & TEMPERATURE UNIT SELECTOR
         ObsidianBlockContainer(

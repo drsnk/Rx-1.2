@@ -1,8 +1,13 @@
 package com.example.viewmodel
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
+import com.example.data.VaultDatabaseSerializer
 import com.example.model.AppSection
 import com.example.model.ClinicProfile
+import com.example.model.DatabaseExportFormat
+import com.example.model.DatabaseImportMode
+import com.example.model.DatabaseScope
 import com.example.model.DrugItem
 import com.example.model.MenuBarPosition
 import com.example.model.MenuDockSide
@@ -30,6 +35,8 @@ data class MedGlassUiState(
     val showGridLinesOnPad: Boolean = false,
     val prescriptionForm: PrescriptionFormState = PrescriptionFormState(),
     val clinicProfile: ClinicProfile = ClinicProfile(),
+    val homeSearchVisible: Boolean = false,
+    val homeSearchQuery: String = "",
     val recordsSearchVisible: Boolean = false,
     val recordsSearchQuery: String = "",
     val drugsSearchVisible: Boolean = false,
@@ -43,6 +50,12 @@ data class MedGlassUiState(
     val isAddingOrEditingDrug: Boolean = false,
     val editingSymptomDx: SymptomDiagnosisEntry? = null,
     val isAddingOrEditingSymptomDx: Boolean = false,
+    val selectedDatabaseScope: DatabaseScope = DatabaseScope.ALL_VAULT,
+    val selectedImportMode: DatabaseImportMode = DatabaseImportMode.MERGE,
+    val isRawDatabaseDialogOpen: Boolean = false,
+    val rawDatabaseDialogScope: DatabaseScope = DatabaseScope.ALL_VAULT,
+    val rawDatabaseDialogFormat: DatabaseExportFormat = DatabaseExportFormat.JSON,
+    val rawDatabaseDialogText: String = "",
     val statusBannerMessage: String? = null,
     val patientRecords: List<PatientRecord> = defaultPatientRecords(),
     val drugDirectory: List<DrugItem> = defaultDrugDirectory(),
@@ -52,6 +65,33 @@ data class MedGlassUiState(
 class MedGlassViewModel : ViewModel() {
     private val _uiState = MutableStateFlow(MedGlassUiState())
     val uiState: StateFlow<MedGlassUiState> = _uiState.asStateFlow()
+    private var hasLoadedLocalVault = false
+
+    fun initializeClientVaultIfNeeded(context: Context) {
+        if (hasLoadedLocalVault) return
+        hasLoadedLocalVault = true
+        val saved = VaultDatabaseSerializer.loadVaultFromInternalStorage(context) ?: return
+        _uiState.update { state ->
+            state.copy(
+                patientRecords = saved.patientRecords ?: state.patientRecords,
+                drugDirectory = saved.drugDirectory ?: state.drugDirectory,
+                symptomsDxDatabase = saved.symptomsDxDatabase ?: state.symptomsDxDatabase,
+                clinicProfile = saved.clinicProfile ?: state.clinicProfile
+            )
+        }
+    }
+
+    fun persistCurrentVault(context: Context?) {
+        if (context == null) return
+        val state = _uiState.value
+        VaultDatabaseSerializer.saveVaultToInternalStorage(
+            context = context,
+            patientRecords = state.patientRecords,
+            drugDirectory = state.drugDirectory,
+            symptomsDxDatabase = state.symptomsDxDatabase,
+            clinicProfile = state.clinicProfile
+        )
+    }
 
     fun cycleNextSection() {
         _uiState.update { state ->
@@ -269,6 +309,21 @@ class MedGlassViewModel : ViewModel() {
                 statusBannerMessage = label
             )
         }
+    }
+
+    // Home Combined Vault Search Actions
+    fun toggleHomeSearch() {
+        _uiState.update {
+            val nextVisible = !it.homeSearchVisible
+            it.copy(
+                homeSearchVisible = nextVisible,
+                homeSearchQuery = if (!nextVisible) "" else it.homeSearchQuery
+            )
+        }
+    }
+
+    fun setHomeSearchQuery(query: String) {
+        _uiState.update { it.copy(homeSearchQuery = query) }
     }
 
     // Patient Records Actions
@@ -502,8 +557,269 @@ class MedGlassViewModel : ViewModel() {
         _uiState.update { it.copy(clinicProfile = transform(it.clinicProfile)) }
     }
 
+    // Client Database Import & Export Operations
+    fun setSelectedDatabaseScope(scope: DatabaseScope) {
+        _uiState.update { it.copy(selectedDatabaseScope = scope) }
+    }
+
+    fun setSelectedImportMode(mode: DatabaseImportMode) {
+        _uiState.update { it.copy(selectedImportMode = mode) }
+    }
+
+    fun buildExportContent(
+        scope: DatabaseScope,
+        format: DatabaseExportFormat
+    ): String {
+        val state = _uiState.value
+        return VaultDatabaseSerializer.exportDatabase(
+            scope = scope,
+            format = format,
+            patientRecords = state.patientRecords,
+            drugDirectory = state.drugDirectory,
+            symptomsDxDatabase = state.symptomsDxDatabase,
+            clinicProfile = state.clinicProfile
+        )
+    }
+
+    fun importDatabaseContent(
+        rawContent: String,
+        targetScope: DatabaseScope,
+        importMode: DatabaseImportMode,
+        context: Context? = null
+    ): Boolean {
+        val result = VaultDatabaseSerializer.parseImportPayload(
+            rawContent = rawContent,
+            targetScope = targetScope
+        )
+
+        val payload = result.getOrElse { err ->
+            _uiState.update {
+                it.copy(
+                    statusBannerMessage = "Import failed: ${err.message ?: "Invalid database format"}"
+                )
+            }
+            return false
+        }
+
+        _uiState.update { state ->
+            val updatedRecords = payload.patientRecords?.let { incoming ->
+                when (importMode) {
+                    DatabaseImportMode.REPLACE -> incoming
+                    DatabaseImportMode.MERGE -> mergePatientRecords(state.patientRecords, incoming)
+                }
+            } ?: state.patientRecords
+
+            val updatedDrugs = payload.drugDirectory?.let { incoming ->
+                when (importMode) {
+                    DatabaseImportMode.REPLACE -> incoming
+                    DatabaseImportMode.MERGE -> mergeDrugItems(state.drugDirectory, incoming)
+                }
+            } ?: state.drugDirectory
+
+            val updatedSymptoms = payload.symptomsDxDatabase?.let { incoming ->
+                when (importMode) {
+                    DatabaseImportMode.REPLACE -> incoming
+                    DatabaseImportMode.MERGE -> mergeSymptomsDx(state.symptomsDxDatabase, incoming)
+                }
+            } ?: state.symptomsDxDatabase
+
+            val updatedClinic = payload.clinicProfile ?: state.clinicProfile
+
+            state.copy(
+                patientRecords = updatedRecords,
+                drugDirectory = updatedDrugs,
+                symptomsDxDatabase = updatedSymptoms,
+                clinicProfile = updatedClinic,
+                isRawDatabaseDialogOpen = false,
+                statusBannerMessage = "Imported ${payload.summaryDescription} (${importMode.label})"
+            )
+        }
+
+        persistCurrentVault(context)
+        return true
+    }
+
+    fun openRawDatabaseModal(
+        scope: DatabaseScope,
+        format: DatabaseExportFormat
+    ) {
+        val effectiveFormat = if (format == DatabaseExportFormat.CSV && !scope.supportsCsv) {
+            DatabaseExportFormat.JSON
+        } else {
+            format
+        }
+        val exported = buildExportContent(scope, effectiveFormat)
+        _uiState.update {
+            it.copy(
+                selectedDatabaseScope = scope,
+                isRawDatabaseDialogOpen = true,
+                rawDatabaseDialogScope = scope,
+                rawDatabaseDialogFormat = effectiveFormat,
+                rawDatabaseDialogText = exported
+            )
+        }
+    }
+
+    fun switchRawDatabaseModalFormat(format: DatabaseExportFormat) {
+        val state = _uiState.value
+        val scope = state.rawDatabaseDialogScope
+        val effectiveFormat = if (format == DatabaseExportFormat.CSV && !scope.supportsCsv) {
+            DatabaseExportFormat.JSON
+        } else {
+            format
+        }
+        val exported = buildExportContent(scope, effectiveFormat)
+        _uiState.update {
+            it.copy(
+                rawDatabaseDialogFormat = effectiveFormat,
+                rawDatabaseDialogText = exported
+            )
+        }
+    }
+
+    fun updateRawDatabaseDialogText(text: String) {
+        _uiState.update { it.copy(rawDatabaseDialogText = text) }
+    }
+
+    fun closeRawDatabaseModal() {
+        _uiState.update { it.copy(isRawDatabaseDialogOpen = false) }
+    }
+
+    fun clearTargetDatabase(
+        scope: DatabaseScope,
+        context: Context? = null
+    ) {
+        _uiState.update { state ->
+            when (scope) {
+                DatabaseScope.ALL_VAULT -> state.copy(
+                    patientRecords = emptyList(),
+                    drugDirectory = emptyList(),
+                    symptomsDxDatabase = emptyList(),
+                    statusBannerMessage = "Cleared all databases for fresh client vault"
+                )
+                DatabaseScope.PATIENT_RECORDS -> state.copy(
+                    patientRecords = emptyList(),
+                    statusBannerMessage = "Cleared Patient Records database"
+                )
+                DatabaseScope.DRUG_DIRECTORY -> state.copy(
+                    drugDirectory = emptyList(),
+                    statusBannerMessage = "Cleared Drug Directory database"
+                )
+                DatabaseScope.SYMPTOMS_DX -> state.copy(
+                    symptomsDxDatabase = emptyList(),
+                    statusBannerMessage = "Cleared Symptoms & Diagnosis database"
+                )
+            }
+        }
+        persistCurrentVault(context)
+    }
+
+    fun restoreDefaultSampleDatabases(
+        scope: DatabaseScope = DatabaseScope.ALL_VAULT,
+        context: Context? = null
+    ) {
+        _uiState.update { state ->
+            when (scope) {
+                DatabaseScope.ALL_VAULT -> state.copy(
+                    patientRecords = defaultPatientRecords(),
+                    drugDirectory = defaultDrugDirectory(),
+                    symptomsDxDatabase = defaultSymptomsDxDatabase(),
+                    clinicProfile = ClinicProfile(),
+                    statusBannerMessage = "Restored default sample clinical databases"
+                )
+                DatabaseScope.PATIENT_RECORDS -> state.copy(
+                    patientRecords = defaultPatientRecords(),
+                    statusBannerMessage = "Restored default Patient Records"
+                )
+                DatabaseScope.DRUG_DIRECTORY -> state.copy(
+                    drugDirectory = defaultDrugDirectory(),
+                    statusBannerMessage = "Restored default Drug Directory"
+                )
+                DatabaseScope.SYMPTOMS_DX -> state.copy(
+                    symptomsDxDatabase = defaultSymptomsDxDatabase(),
+                    statusBannerMessage = "Restored default Symptoms & Diagnosis DB"
+                )
+            }
+        }
+        if (scope == DatabaseScope.ALL_VAULT && context != null) {
+            VaultDatabaseSerializer.deleteInternalStorageVault(context)
+        } else {
+            persistCurrentVault(context)
+        }
+    }
+
+    fun postStatusMessage(message: String) {
+        _uiState.update { it.copy(statusBannerMessage = message) }
+    }
+
     fun dismissStatusBanner() {
         _uiState.update { it.copy(statusBannerMessage = null) }
+    }
+
+    private fun mergePatientRecords(
+        existing: List<PatientRecord>,
+        incoming: List<PatientRecord>
+    ): List<PatientRecord> {
+        val byId = existing.associateBy { it.id }.toMutableMap()
+        val orderedIds = existing.map { it.id }.toMutableList()
+        val prependedIds = mutableListOf<String>()
+
+        incoming.forEach { rec ->
+            if (byId.containsKey(rec.id)) {
+                byId[rec.id] = rec
+            } else {
+                byId[rec.id] = rec
+                prependedIds.add(rec.id)
+            }
+        }
+        return (prependedIds + orderedIds).distinct().mapNotNull { byId[it] }
+    }
+
+    private fun mergeDrugItems(
+        existing: List<DrugItem>,
+        incoming: List<DrugItem>
+    ): List<DrugItem> {
+        val byId = existing.associateBy { it.id }.toMutableMap()
+        val orderedIds = existing.map { it.id }.toMutableList()
+        val prependedIds = mutableListOf<String>()
+
+        incoming.forEach { drug ->
+            val matchKey = byId.keys.firstOrNull { key ->
+                key.equals(drug.id, ignoreCase = true) ||
+                    byId[key]?.name?.equals(drug.name, ignoreCase = true) == true
+            }
+            if (matchKey != null) {
+                byId[matchKey] = drug.copy(id = matchKey)
+            } else {
+                byId[drug.id] = drug
+                prependedIds.add(drug.id)
+            }
+        }
+        return (prependedIds + orderedIds).distinct().mapNotNull { byId[it] }
+    }
+
+    private fun mergeSymptomsDx(
+        existing: List<SymptomDiagnosisEntry>,
+        incoming: List<SymptomDiagnosisEntry>
+    ): List<SymptomDiagnosisEntry> {
+        val byId = existing.associateBy { it.id }.toMutableMap()
+        val orderedIds = existing.map { it.id }.toMutableList()
+        val prependedIds = mutableListOf<String>()
+
+        incoming.forEach { entry ->
+            val matchKey = byId.keys.firstOrNull { key ->
+                key.equals(entry.id, ignoreCase = true) ||
+                    (byId[key]?.code?.equals(entry.code, ignoreCase = true) == true &&
+                        byId[key]?.diagnosisTitle?.equals(entry.diagnosisTitle, ignoreCase = true) == true)
+            }
+            if (matchKey != null) {
+                byId[matchKey] = entry.copy(id = matchKey)
+            } else {
+                byId[entry.id] = entry
+                prependedIds.add(entry.id)
+            }
+        }
+        return (prependedIds + orderedIds).distinct().mapNotNull { byId[it] }
     }
 }
 

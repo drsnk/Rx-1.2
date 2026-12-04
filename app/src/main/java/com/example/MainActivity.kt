@@ -1,10 +1,13 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -24,9 +27,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -34,9 +41,12 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.model.AppSection
+import com.example.model.DatabaseExportFormat
+import com.example.model.DatabaseScope
 import com.example.model.MenuDockSide
 import com.example.ui.components.MovableSwipeableVerticalMenuBar
 import com.example.ui.components.ObsidianPageBackdrop
+import com.example.ui.components.RawDatabaseEditorDialog
 import com.example.ui.screens.DrugsScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.RecordsScreen
@@ -75,6 +85,135 @@ fun MedGlassApp(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val obsidian = LocalObsidianTheme.current
     val density = LocalDensity.current
+    val context = LocalContext.current
+
+    var pendingImportScope by remember { mutableStateOf(DatabaseScope.ALL_VAULT) }
+    var pendingExportPayload by remember { mutableStateOf("") }
+    var pendingExportScope by remember { mutableStateOf(DatabaseScope.ALL_VAULT) }
+
+    // Load client vault from local internal storage once on startup
+    LaunchedEffect(Unit) {
+        viewModel.initializeClientVaultIfNeeded(context)
+    }
+
+    // Automatically persist active vault whenever records, drugs, symptoms/dx, or clinic profile change
+    LaunchedEffect(
+        uiState.patientRecords,
+        uiState.drugDirectory,
+        uiState.symptomsDxDatabase,
+        uiState.clinicProfile
+    ) {
+        viewModel.persistCurrentVault(context)
+    }
+
+    // Zero-permission SAF Launcher to import .JSON or .CSV database files
+    val openDatabaseDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                    it.readText()
+                }
+            }.onSuccess { content ->
+                if (!content.isNullOrBlank()) {
+                    viewModel.importDatabaseContent(
+                        rawContent = content,
+                        targetScope = pendingImportScope,
+                        importMode = uiState.selectedImportMode,
+                        context = context
+                    )
+                } else {
+                    viewModel.postStatusMessage("Selected database file was empty")
+                }
+            }.onFailure { err ->
+                viewModel.postStatusMessage("Unable to read file: ${err.message ?: "Read error"}")
+            }
+        }
+    }
+
+    // Zero-permission SAF Launcher to save exported .JSON database files
+    val createJsonDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null && pendingExportPayload.isNotEmpty()) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use {
+                    it.write(pendingExportPayload)
+                }
+            }.onSuccess {
+                viewModel.postStatusMessage("Exported ${pendingExportScope.shortLabel} database (.JSON)")
+            }.onFailure { err ->
+                viewModel.postStatusMessage("Export failed: ${err.message ?: "Write error"}")
+            }
+        }
+    }
+
+    // Zero-permission SAF Launcher to save exported .CSV database files
+    val createCsvDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        if (uri != null && pendingExportPayload.isNotEmpty()) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use {
+                    it.write(pendingExportPayload)
+                }
+            }.onSuccess {
+                viewModel.postStatusMessage("Exported ${pendingExportScope.shortLabel} database (.CSV)")
+            }.onFailure { err ->
+                viewModel.postStatusMessage("Export failed: ${err.message ?: "Write error"}")
+            }
+        }
+    }
+
+    val launchImportFile: (DatabaseScope) -> Unit = { scope ->
+        pendingImportScope = scope
+        viewModel.setSelectedDatabaseScope(scope)
+        openDatabaseDocumentLauncher.launch(
+            arrayOf(
+                "application/json",
+                "text/csv",
+                "text/comma-separated-values",
+                "text/plain",
+                "*/*"
+            )
+        )
+    }
+
+    val launchExportFile: (DatabaseScope, DatabaseExportFormat) -> Unit = { scope, format ->
+        val effectiveFormat = if (format == DatabaseExportFormat.CSV && !scope.supportsCsv) {
+            DatabaseExportFormat.JSON
+        } else {
+            format
+        }
+        pendingExportScope = scope
+        pendingExportPayload = viewModel.buildExportContent(scope, effectiveFormat)
+        val fileName = "${scope.baseFileName}.${effectiveFormat.extension}"
+        if (effectiveFormat == DatabaseExportFormat.CSV) {
+            createCsvDocumentLauncher.launch(fileName)
+        } else {
+            createJsonDocumentLauncher.launch(fileName)
+        }
+    }
+
+    val launchShareDatabase: (DatabaseScope, DatabaseExportFormat) -> Unit = { scope, format ->
+        val effectiveFormat = if (format == DatabaseExportFormat.CSV && !scope.supportsCsv) {
+            DatabaseExportFormat.JSON
+        } else {
+            format
+        }
+        val payload = viewModel.buildExportContent(scope, effectiveFormat)
+        runCatching {
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, "${scope.displayTitle} (${effectiveFormat.label})")
+                putExtra(Intent.EXTRA_TEXT, payload)
+            }
+            context.startActivity(Intent.createChooser(sendIntent, "Export / Share ${scope.shortLabel} Database"))
+        }.onFailure {
+            viewModel.postStatusMessage("Unable to open Share menu on this device")
+        }
+    }
 
     // Return to HOME on Back press from secondary sections
     BackHandler(enabled = uiState.currentSection != AppSection.HOME) {
@@ -108,20 +247,19 @@ fun MedGlassApp(
                         clinicProfile = uiState.clinicProfile,
                         temperatureUnit = uiState.temperatureUnit,
                         dockSide = uiState.menuBarPosition.dockSide,
+                        allRecords = uiState.patientRecords,
                         quickDrugs = uiState.drugDirectory,
                         quickSymptomsDx = uiState.symptomsDxDatabase,
+                        searchVisible = uiState.homeSearchVisible,
+                        searchQuery = uiState.homeSearchQuery,
                         showGridLines = uiState.showGridLinesOnPad,
+                        onSearchQueryChange = viewModel::setHomeSearchQuery,
+                        onCloseSearch = viewModel::toggleHomeSearch,
                         onUpdateForm = viewModel::updatePrescriptionForm,
                         onSaveToRecords = viewModel::saveCurrentPrescriptionToRecords,
-                        onClearPad = viewModel::clearPrescriptionForm,
+                        onLoadRecordToPad = viewModel::loadRecordOntoPad,
                         onQuickAddDrug = viewModel::appendDrugToPrescription,
-                        onQuickApplySymptomDx = { entry ->
-                            viewModel.applySymptomOrDiagnosisToPad(
-                                entry = entry,
-                                applySymptom = true,
-                                applyDiagnosis = true
-                            )
-                        }
+                        onApplySymptomDx = viewModel::applySymptomOrDiagnosisToPad
                     )
                 }
 
@@ -138,7 +276,12 @@ fun MedGlassApp(
                         isDialogOpen = uiState.isAddingOrEditingRecord,
                         editingRecord = uiState.editingRecord,
                         onDismissDialog = viewModel::closeRecordDialog,
-                        onSaveRecord = viewModel::savePatientRecord
+                        onSaveRecord = viewModel::savePatientRecord,
+                        onImportDatabaseFile = launchImportFile,
+                        onExportDatabaseFile = launchExportFile,
+                        onOpenRawDatabaseEditor = { scope ->
+                            viewModel.openRawDatabaseModal(scope, DatabaseExportFormat.CSV)
+                        }
                     )
                 }
 
@@ -155,7 +298,12 @@ fun MedGlassApp(
                         isDialogOpen = uiState.isAddingOrEditingDrug,
                         editingDrug = uiState.editingDrug,
                         onDismissDialog = viewModel::closeDrugDialog,
-                        onSaveDrug = viewModel::saveDrugItem
+                        onSaveDrug = viewModel::saveDrugItem,
+                        onImportDatabaseFile = launchImportFile,
+                        onExportDatabaseFile = launchExportFile,
+                        onOpenRawDatabaseEditor = { scope ->
+                            viewModel.openRawDatabaseModal(scope, DatabaseExportFormat.CSV)
+                        }
                     )
                 }
 
@@ -174,7 +322,12 @@ fun MedGlassApp(
                         isDialogOpen = uiState.isAddingOrEditingSymptomDx,
                         editingEntry = uiState.editingSymptomDx,
                         onDismissDialog = viewModel::closeSymptomDxDialog,
-                        onSaveEntry = viewModel::saveSymptomDxEntry
+                        onSaveEntry = viewModel::saveSymptomDxEntry,
+                        onImportDatabaseFile = launchImportFile,
+                        onExportDatabaseFile = launchExportFile,
+                        onOpenRawDatabaseEditor = { scope ->
+                            viewModel.openRawDatabaseModal(scope, DatabaseExportFormat.CSV)
+                        }
                     )
                 }
 
@@ -187,6 +340,11 @@ fun MedGlassApp(
                         showMenuBarText = uiState.showMenuBarText,
                         showGridLinesOnPad = uiState.showGridLinesOnPad,
                         clinicProfile = uiState.clinicProfile,
+                        selectedDatabaseScope = uiState.selectedDatabaseScope,
+                        selectedImportMode = uiState.selectedImportMode,
+                        recordsCount = uiState.patientRecords.size,
+                        drugsCount = uiState.drugDirectory.size,
+                        symptomsDxCount = uiState.symptomsDxDatabase.size,
                         onSetDarkMode = viewModel::setDarkMode,
                         onSetTemperatureUnit = viewModel::setTemperatureUnit,
                         onUpdateObsidianTheme = viewModel::updateObsidianTheme,
@@ -195,6 +353,14 @@ fun MedGlassApp(
                         onToggleMenuBarText = viewModel::setShowMenuBarText,
                         onToggleGridLinesOnPad = viewModel::setShowGridLinesOnPad,
                         onUpdateClinicProfile = viewModel::updateClinicProfile,
+                        onSelectDatabaseScope = viewModel::setSelectedDatabaseScope,
+                        onSelectImportMode = viewModel::setSelectedImportMode,
+                        onImportDatabaseFromFile = launchImportFile,
+                        onExportDatabaseToFile = launchExportFile,
+                        onShareDatabase = launchShareDatabase,
+                        onOpenRawDatabaseModal = viewModel::openRawDatabaseModal,
+                        onClearDatabaseScope = { scope -> viewModel.clearTargetDatabase(scope, context) },
+                        onRestoreDefaultsScope = { scope -> viewModel.restoreDefaultSampleDatabases(scope, context) },
                         onJumpToSection = viewModel::selectSection
                     )
                 }
@@ -210,10 +376,12 @@ fun MedGlassApp(
                 showMenuBarText = uiState.showMenuBarText,
                 containerWidthPx = containerWidthPx,
                 containerHeightPx = containerHeightPx,
-                showContextualTools = uiState.currentSection == AppSection.RECORDS ||
+                showContextualTools = uiState.currentSection == AppSection.HOME ||
+                    uiState.currentSection == AppSection.RECORDS ||
                     uiState.currentSection == AppSection.DRUGS ||
                     uiState.currentSection == AppSection.SYMPTOMS_DX,
                 isSearchActive = when (uiState.currentSection) {
+                    AppSection.HOME -> uiState.homeSearchVisible
                     AppSection.RECORDS -> uiState.recordsSearchVisible
                     AppSection.DRUGS -> uiState.drugsSearchVisible
                     AppSection.SYMPTOMS_DX -> uiState.symptomsDxSearchVisible
@@ -225,6 +393,7 @@ fun MedGlassApp(
                 onToggleDockSide = viewModel::toggleMenuDockSide,
                 onEditClicked = {
                     when (uiState.currentSection) {
+                        AppSection.HOME -> viewModel.clearPrescriptionForm()
                         AppSection.RECORDS -> viewModel.openAddOrEditRecord(null)
                         AppSection.DRUGS -> viewModel.openAddOrEditDrug(null)
                         AppSection.SYMPTOMS_DX -> viewModel.openAddOrEditSymptomDx(null)
@@ -233,6 +402,7 @@ fun MedGlassApp(
                 },
                 onSearchClicked = {
                     when (uiState.currentSection) {
+                        AppSection.HOME -> viewModel.toggleHomeSearch()
                         AppSection.RECORDS -> viewModel.toggleRecordsSearch()
                         AppSection.DRUGS -> viewModel.toggleDrugsSearch()
                         AppSection.SYMPTOMS_DX -> viewModel.toggleSymptomsDxSearch()
@@ -275,6 +445,32 @@ fun MedGlassApp(
                     }
                 }
             }
+
+            // Raw Database JSON/CSV Inspector & Direct Paste Import Dialog
+            if (uiState.isRawDatabaseDialogOpen) {
+                RawDatabaseEditorDialog(
+                    scope = uiState.rawDatabaseDialogScope,
+                    format = uiState.rawDatabaseDialogFormat,
+                    importMode = uiState.selectedImportMode,
+                    rawText = uiState.rawDatabaseDialogText,
+                    onTextChange = viewModel::updateRawDatabaseDialogText,
+                    onSwitchFormat = viewModel::switchRawDatabaseModalFormat,
+                    onSelectImportMode = viewModel::setSelectedImportMode,
+                    onApplyImport = {
+                        viewModel.importDatabaseContent(
+                            rawContent = uiState.rawDatabaseDialogText,
+                            targetScope = uiState.rawDatabaseDialogScope,
+                            importMode = uiState.selectedImportMode,
+                            context = context
+                        )
+                    },
+                    onCopySuccess = {
+                        viewModel.postStatusMessage("Copied ${uiState.rawDatabaseDialogScope.shortLabel} (${uiState.rawDatabaseDialogFormat.label}) to clipboard")
+                    },
+                    onDismiss = viewModel::closeRawDatabaseModal
+                )
+            }
         }
     }
 }
+

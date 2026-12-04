@@ -132,3 +132,59 @@ data class ClinicProfile(
     val contact: String = "+1 (555) 234-8900 • rx@obsidianclinic.org"
 )
 
+enum class DatabaseScope(
+    val displayTitle: String,
+    val shortLabel: String,
+    val baseFileName: String,
+    val supportsCsv: Boolean
+) {
+    ALL_VAULT(
+        displayTitle = "Full Clinical Vault (All Databases + Profile)",
+        shortLabel = "Full Vault",
+        baseFileName = "medglass_full_vault",
+        supportsCsv = false
+    ),
+    PATIENT_RECORDS(
+        displayTitle = "Patient Records Ledger",
+        shortLabel = "Records",
+        baseFileName = "medglass_patient_records",
+        supportsCsv = true
+    ),
+    DRUG_DIRECTORY(
+        displayTitle = "Drug Directory Formulary",
+        shortLabel = "Drugs",
+        baseFileName = "medglass_drug_directory",
+        supportsCsv = true
+    ),
+    SYMPTOMS_DX(
+        displayTitle = "Symptoms & Diagnosis Protocols",
+        shortLabel = "Dx & C/o",
+        baseFileName = "medglass_symptoms_dx",
+        supportsCsv = true
+    )
+}
+
+enum class DatabaseExportFormat(
+    val label: String,
+    val extension: String,
+    val mimeType: String
+) {
+    JSON("JSON", "json", "application/json"),
+    CSV("CSV", "csv", "text/csv")
+}
+
+enum class DatabaseImportMode(
+    val label: String,
+    val description: String
+) {
+    MERGE(
+        label = "Merge & Append",
+        description = "Update matching IDs and append new entries to current data"
+    ),
+    REPLACE(
+        label = "Replace Database",
+        description = "Overwrite target database with the imported client database"
+    )
+}
+
+

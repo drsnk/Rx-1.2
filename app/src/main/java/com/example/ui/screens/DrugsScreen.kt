@@ -48,8 +48,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.model.DatabaseExportFormat
+import com.example.model.DatabaseScope
 import com.example.model.DrugItem
 import com.example.model.MenuDockSide
+import com.example.ui.components.DatabaseHeaderQuickActions
 import com.example.ui.components.ObsidianBlockContainer
 import com.example.ui.components.rememberResponsiveMenuPadding
 import com.example.ui.theme.JetBrainsMonoFamily
@@ -71,6 +74,9 @@ fun DrugsScreen(
     editingDrug: DrugItem?,
     onDismissDialog: () -> Unit,
     onSaveDrug: (String?, String, String, String, String) -> Unit,
+    onImportDatabaseFile: (DatabaseScope) -> Unit = {},
+    onExportDatabaseFile: (DatabaseScope, DatabaseExportFormat) -> Unit = { _, _ -> },
+    onOpenRawDatabaseEditor: (DatabaseScope) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val obsidian = LocalObsidianTheme.current
@@ -95,7 +101,7 @@ fun DrugsScreen(
             .padding(start = startPad, end = endPad, top = 10.dp, bottom = 14.dp)
             .testTag("drug_directory_screen")
     ) {
-        // Framed Obsidian Header Title "Drug Directory"
+        // Framed Obsidian Header Title "Drug Directory" + Quick Import/Export
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -110,17 +116,18 @@ fun DrugsScreen(
                     text = stringResource(R.string.title_drug_directory),
                     fontFamily = SpaceGroteskFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 22.sp,
+                    fontSize = 18.sp,
                     color = obsidian.inkPrimary,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                 )
             }
 
-            Text(
-                text = "${filteredDrugs.size} formulary items",
-                fontFamily = JetBrainsMonoFamily,
-                fontSize = 11.sp,
-                color = obsidian.accentColor
+            DatabaseHeaderQuickActions(
+                scope = DatabaseScope.DRUG_DIRECTORY,
+                countText = "${filteredDrugs.size} drugs",
+                onImportFileClicked = onImportDatabaseFile,
+                onExportFileClicked = onExportDatabaseFile,
+                onOpenRawEditorClicked = onOpenRawDatabaseEditor
             )
         }
 

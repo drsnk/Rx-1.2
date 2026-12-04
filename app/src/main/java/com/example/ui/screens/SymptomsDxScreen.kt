@@ -52,8 +52,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.model.DatabaseExportFormat
+import com.example.model.DatabaseScope
 import com.example.model.MenuDockSide
 import com.example.model.SymptomDiagnosisEntry
+import com.example.ui.components.DatabaseHeaderQuickActions
 import com.example.ui.components.ObsidianBlockContainer
 import com.example.ui.components.rememberResponsiveMenuPadding
 import com.example.ui.theme.JetBrainsMonoFamily
@@ -77,6 +80,9 @@ fun SymptomsDxScreen(
     editingEntry: SymptomDiagnosisEntry?,
     onDismissDialog: () -> Unit,
     onSaveEntry: (String?, String, String, String, String, String) -> Unit,
+    onImportDatabaseFile: (DatabaseScope) -> Unit = {},
+    onExportDatabaseFile: (DatabaseScope, DatabaseExportFormat) -> Unit = { _, _ -> },
+    onOpenRawDatabaseEditor: (DatabaseScope) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val obsidian = LocalObsidianTheme.current
@@ -109,7 +115,7 @@ fun SymptomsDxScreen(
             .padding(start = startPad, end = endPad, top = 10.dp, bottom = 14.dp)
             .testTag("symptoms_dx_database_screen")
     ) {
-        // Framed Obsidian Header Title "Symptoms & Diagnosis DB"
+        // Framed Obsidian Header Title "Symptoms & Diagnosis DB" + Quick Import/Export
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -124,17 +130,18 @@ fun SymptomsDxScreen(
                     text = stringResource(R.string.title_symptoms_dx_db),
                     fontFamily = SpaceGroteskFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 20.sp,
+                    fontSize = 16.sp,
                     color = obsidian.inkPrimary,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                 )
             }
 
-            Text(
-                text = "${filteredEntries.size} protocols",
-                fontFamily = JetBrainsMonoFamily,
-                fontSize = 11.sp,
-                color = obsidian.accentColor
+            DatabaseHeaderQuickActions(
+                scope = DatabaseScope.SYMPTOMS_DX,
+                countText = "${filteredEntries.size} protocols",
+                onImportFileClicked = onImportDatabaseFile,
+                onExportFileClicked = onExportDatabaseFile,
+                onOpenRawEditorClicked = onOpenRawDatabaseEditor
             )
         }
 

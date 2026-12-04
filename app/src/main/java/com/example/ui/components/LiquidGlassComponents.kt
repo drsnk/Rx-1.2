@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,6 +22,7 @@ import androidx.compose.material.icons.filled.FolderShared
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MedicalServices
 import androidx.compose.material.icons.filled.Medication
+import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
@@ -41,6 +43,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -118,9 +121,7 @@ fun ObsidianBlockContainer(
  *
  * - Full Pill / Capsule shape (`RoundedCornerShape(percent = 50)`)
  * - No move handle, no indicator dots, no up/down arrows, and zero animations to prevent mistouches
- * - Displays just the icon representing the active tab by default (`showMenuBarText = false`),
- *   or stacked vertical letters when toggled back on in Settings (`showMenuBarText = true`)
- * - Swiping UP or DOWN immediately cycles sections seamlessly
+ * - Controlled, density-aware swipe thresholds + step cooldown so swiping steps 1 tab cleanly without skipping
  * - Holding (long-pressing) and dragging moves the pill menu bar vertically and across Left/Right edges
  */
 @Composable
@@ -142,6 +143,7 @@ fun MovableSwipeableVerticalMenuBar(
 ) {
     val obsidian = LocalObsidianTheme.current
     val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
 
     val currentMenuPosition by rememberUpdatedState(menuPosition)
     val currentWidthPx by rememberUpdatedState(containerWidthPx)
@@ -152,9 +154,12 @@ fun MovableSwipeableVerticalMenuBar(
 
     var isHoldMoveActive by remember { mutableStateOf(false) }
 
-    val swipeThresholdPx = 42f
-    val moveSlopPx = 16f
-    val holdTimeoutMs = 360L
+    // Density-scaled thresholds and step cooldown so a single swipe steps cleanly by 1 tab
+    val moveSlopPx = with(density) { 14.dp.toPx() }
+    val firstSwipeStepPx = with(density) { 50.dp.toPx() }
+    val repeatSwipeStepPx = with(density) { 92.dp.toPx() }
+    val stepCooldownMs = 260L
+    val holdTimeoutMs = 380L
 
     val pillShape = RoundedCornerShape(percent = 50)
     val isLeftDocked = menuPosition.dockSide == MenuDockSide.LEFT
@@ -165,8 +170,14 @@ fun MovableSwipeableVerticalMenuBar(
         horizontalAlignment = horizontalAlign,
         verticalArrangement = Arrangement.Center
     ) {
-        // Contextual Edit (Pencil) and Search (Magnifying Glass) Circles docked above the pill menu bar
+        // Contextual Action Circles docked above the pill menu bar:
+        // - On HOME: Top button = New Note (in the Edit button slot), Bottom button = Combined All-Data Search
+        // - On RECORDS / DRUGS / SYMPTOMS_DX: Top button = Add/Edit Entry, Bottom button = Section Search
         if (showContextualTools) {
+            val isHomeTab = currentSection == AppSection.HOME
+            val topActionCd = if (isHomeTab) "New Note" else stringResource(R.string.cd_edit_action)
+            val searchActionCd = if (isHomeTab) "Combined Vault Search" else stringResource(R.string.cd_search_action)
+
             Column(
                 horizontalAlignment = horizontalAlign,
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -176,11 +187,11 @@ fun MovableSwipeableVerticalMenuBar(
                     onClick = onEditClicked,
                     isActive = false,
                     testTag = "docked_edit_button",
-                    contentDescription = stringResource(R.string.cd_edit_action)
+                    contentDescription = topActionCd
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.Edit,
-                        contentDescription = stringResource(R.string.cd_edit_action),
+                        imageVector = if (isHomeTab) Icons.Filled.NoteAdd else Icons.Filled.Edit,
+                        contentDescription = topActionCd,
                         tint = obsidian.inkPrimary,
                         modifier = Modifier.size(18.dp)
                     )
@@ -190,11 +201,11 @@ fun MovableSwipeableVerticalMenuBar(
                     onClick = onSearchClicked,
                     isActive = isSearchActive,
                     testTag = "docked_search_button",
-                    contentDescription = stringResource(R.string.cd_search_action)
+                    contentDescription = searchActionCd
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Search,
-                        contentDescription = stringResource(R.string.cd_search_action),
+                        contentDescription = searchActionCd,
                         tint = if (isSearchActive) obsidian.onAccentColor else obsidian.inkPrimary,
                         modifier = Modifier.size(18.dp)
                     )
@@ -202,7 +213,7 @@ fun MovableSwipeableVerticalMenuBar(
             }
         }
 
-        // PILL-SHAPED OBSIDIAN VERTICAL MENU BAR (Swipe to cycle tabs, Hold & Drag to move)
+        // PILL-SHAPED OBSIDIAN VERTICAL MENU BAR (Controlled swipe to cycle tabs, Hold & Drag to move)
         val menuCd = stringResource(R.string.cd_vertical_menu)
         Box(
             modifier = Modifier
@@ -216,7 +227,7 @@ fun MovableSwipeableVerticalMenuBar(
                 )
                 .semantics { contentDescription = menuCd }
                 .testTag("vertical_swipe_menu_bar")
-                .pointerInput(Unit) {
+                .pointerInput(firstSwipeStepPx, repeatSwipeStepPx, moveSlopPx) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         val pointerId = down.id
@@ -224,7 +235,7 @@ fun MovableSwipeableVerticalMenuBar(
                         var decidedSwipeMode = false
                         var pointerReleasedEarly = false
 
-                        // Wait up to holdTimeoutMs to see if the user holds still or starts swiping immediately
+                        // Wait up to holdTimeoutMs to see if the user holds still or starts swiping
                         val earlyAction = withTimeoutOrNull(holdTimeoutMs) {
                             while (true) {
                                 val event = awaitPointerEvent()
@@ -250,15 +261,36 @@ fun MovableSwipeableVerticalMenuBar(
                         }
 
                         if (earlyAction != null && decidedSwipeMode) {
-                            // Immediate Vertical Swipe Mode -> Cycle through sections seamlessly
+                            // Controlled Vertical Swipe Mode -> Step 1 tab at a time with cooldown & larger repeat threshold
                             var accumulatedVerticalSwipe = totalDisplacement.y
-                            if (accumulatedVerticalSwipe <= -swipeThresholdPx) {
-                                accumulatedVerticalSwipe = 0f
-                                currentOnSwipeUpNext()
-                            } else if (accumulatedVerticalSwipe >= swipeThresholdPx) {
-                                accumulatedVerticalSwipe = 0f
-                                currentOnSwipeDownPrevious()
+                            var stepsInCurrentGesture = 0
+                            var lastStepTimestamp = 0L
+
+                            fun tryPerformSwipeStep() {
+                                val activeThreshold = if (stepsInCurrentGesture == 0) firstSwipeStepPx else repeatSwipeStepPx
+                                val now = SystemClock.uptimeMillis()
+                                val cooldownPassed = (now - lastStepTimestamp) >= stepCooldownMs
+
+                                if (accumulatedVerticalSwipe <= -activeThreshold) {
+                                    accumulatedVerticalSwipe = 0f
+                                    if (stepsInCurrentGesture == 0 || cooldownPassed) {
+                                        stepsInCurrentGesture++
+                                        lastStepTimestamp = now
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        currentOnSwipeUpNext()
+                                    }
+                                } else if (accumulatedVerticalSwipe >= activeThreshold) {
+                                    accumulatedVerticalSwipe = 0f
+                                    if (stepsInCurrentGesture == 0 || cooldownPassed) {
+                                        stepsInCurrentGesture++
+                                        lastStepTimestamp = now
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        currentOnSwipeDownPrevious()
+                                    }
+                                }
                             }
+
+                            tryPerformSwipeStep()
 
                             while (true) {
                                 val event = awaitPointerEvent()
@@ -269,13 +301,7 @@ fun MovableSwipeableVerticalMenuBar(
                                 val dy = change.positionChange().y
                                 change.consume()
                                 accumulatedVerticalSwipe += dy
-                                if (accumulatedVerticalSwipe <= -swipeThresholdPx) {
-                                    accumulatedVerticalSwipe = 0f
-                                    currentOnSwipeUpNext()
-                                } else if (accumulatedVerticalSwipe >= swipeThresholdPx) {
-                                    accumulatedVerticalSwipe = 0f
-                                    currentOnSwipeDownPrevious()
-                                }
+                                tryPerformSwipeStep()
                             }
                         } else {
                             // Hold & Drag Mode -> Unlock menu bar movement

@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,7 +24,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
@@ -31,11 +33,13 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,12 +51,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.model.ClinicProfile
 import com.example.model.DrugItem
 import com.example.model.MenuDockSide
+import com.example.model.PatientRecord
 import com.example.model.PrescriptionFormState
 import com.example.model.SymptomDiagnosisEntry
 import com.example.model.TemperatureUnit
@@ -70,14 +76,19 @@ fun HomeScreen(
     clinicProfile: ClinicProfile,
     temperatureUnit: TemperatureUnit,
     dockSide: MenuDockSide,
+    allRecords: List<PatientRecord>,
     quickDrugs: List<DrugItem>,
     quickSymptomsDx: List<SymptomDiagnosisEntry>,
+    searchVisible: Boolean,
+    searchQuery: String,
     showGridLines: Boolean,
+    onSearchQueryChange: (String) -> Unit,
+    onCloseSearch: () -> Unit,
     onUpdateForm: ((PrescriptionFormState) -> PrescriptionFormState) -> Unit,
     onSaveToRecords: () -> Unit,
-    onClearPad: () -> Unit,
+    onLoadRecordToPad: (PatientRecord) -> Unit,
     onQuickAddDrug: (DrugItem) -> Unit,
-    onQuickApplySymptomDx: (SymptomDiagnosisEntry) -> Unit,
+    onApplySymptomDx: (SymptomDiagnosisEntry, Boolean, Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val obsidian = LocalObsidianTheme.current
@@ -92,6 +103,24 @@ fun HomeScreen(
             .testTag("home_prescription_screen"),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
+        // COMBINED VAULT SEARCH PANEL (Searches across ALL data entries regardless of class: Records, Drugs, Symptoms & Dx)
+        if (searchVisible) {
+            CombinedAllDataSearchPanel(
+                query = searchQuery,
+                allRecords = allRecords,
+                allDrugs = quickDrugs,
+                allSymptomsDx = quickSymptomsDx,
+                onQueryChange = onSearchQueryChange,
+                onCloseSearch = onCloseSearch,
+                onSelectRecord = onLoadRecordToPad,
+                onSelectDrug = onQuickAddDrug,
+                onSelectSymptomDx = onApplySymptomDx,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 10.dp)
+            )
+        }
+
         // TOP VITALS & PATIENT HEADER (Spacious 2-Column Layout with Permanent Clinical Units)
         ObsidianBlockContainer(
             modifier = Modifier.fillMaxWidth(),
@@ -321,7 +350,7 @@ fun HomeScreen(
                     ) {
                         quickSymptomsDx.take(3).forEach { entry ->
                             AssistChip(
-                                onClick = { onQuickApplySymptomDx(entry) },
+                                onClick = { onApplySymptomDx(entry, true, true) },
                                 shape = RoundedCornerShape(6.dp),
                                 label = {
                                     Text(
@@ -391,6 +420,7 @@ fun HomeScreen(
                 }
 
                 // Action Row + Signature/Seal & Doctor Name
+                // Note: "New Note" has been moved to the docked edit button above the menu bar on the Home tab
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -398,54 +428,28 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.Bottom
                 ) {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    Button(
+                        onClick = onSaveToRecords,
+                        shape = RoundedCornerShape(6.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = obsidian.accentColor,
+                            contentColor = obsidian.onAccentColor
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.testTag("save_prescription_button")
                     ) {
-                        Button(
-                            onClick = onSaveToRecords,
-                            shape = RoundedCornerShape(6.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = obsidian.accentColor,
-                                contentColor = obsidian.onAccentColor
-                            ),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                            modifier = Modifier.testTag("save_prescription_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.CheckCircle,
-                                contentDescription = "Save to Records",
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Log to Records",
-                                fontFamily = SpaceGroteskFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp
-                            )
-                        }
-
-                        OutlinedButton(
-                            onClick = onClearPad,
-                            shape = RoundedCornerShape(6.dp),
-                            border = BorderStroke(1.dp, obsidian.borderColor),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                            modifier = Modifier.testTag("clear_prescription_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.CleaningServices,
-                                contentDescription = "New Pad",
-                                tint = obsidian.inkSecondary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "New Note",
-                                fontFamily = PlusJakartaSansFamily,
-                                fontSize = 12.sp,
-                                color = obsidian.inkSecondary
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Filled.CheckCircle,
+                            contentDescription = "Save to Records",
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Log to Records",
+                            fontFamily = SpaceGroteskFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
                     }
 
                     // Boxed Signature/Seal and Doctor Name
@@ -732,3 +736,372 @@ private fun ClinicalSectionField(
         )
     }
 }
+
+/**
+ * Unified Search Panel on the Home tab that searches across ALL data entries regardless of class:
+ * - Patient Records (`PatientRecord`)
+ * - Drug Directory (`DrugItem`)
+ * - Symptoms & Diagnosis DB (`SymptomDiagnosisEntry`)
+ */
+@Composable
+private fun CombinedAllDataSearchPanel(
+    query: String,
+    allRecords: List<PatientRecord>,
+    allDrugs: List<DrugItem>,
+    allSymptomsDx: List<SymptomDiagnosisEntry>,
+    onQueryChange: (String) -> Unit,
+    onCloseSearch: () -> Unit,
+    onSelectRecord: (PatientRecord) -> Unit,
+    onSelectDrug: (DrugItem) -> Unit,
+    onSelectSymptomDx: (SymptomDiagnosisEntry, Boolean, Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val obsidian = LocalObsidianTheme.current
+    val trimmed = query.trim()
+
+    val matchedRecords = remember(allRecords, trimmed) {
+        if (trimmed.isEmpty()) allRecords.take(3)
+        else allRecords.filter {
+            it.patientName.contains(trimmed, ignoreCase = true) ||
+                it.id.contains(trimmed, ignoreCase = true) ||
+                it.ageGender.contains(trimmed, ignoreCase = true) ||
+                it.date.contains(trimmed, ignoreCase = true) ||
+                it.vitalsSummary.contains(trimmed, ignoreCase = true) ||
+                it.chiefComplaint.contains(trimmed, ignoreCase = true) ||
+                it.diagnosis.contains(trimmed, ignoreCase = true) ||
+                it.prescriptionSummary.contains(trimmed, ignoreCase = true)
+        }
+    }
+
+    val matchedDrugs = remember(allDrugs, trimmed) {
+        if (trimmed.isEmpty()) allDrugs.take(3)
+        else allDrugs.filter {
+            it.name.contains(trimmed, ignoreCase = true) ||
+                it.id.contains(trimmed, ignoreCase = true) ||
+                it.strengthAndForm.contains(trimmed, ignoreCase = true) ||
+                it.defaultDosage.contains(trimmed, ignoreCase = true) ||
+                it.categoryAndNotes.contains(trimmed, ignoreCase = true)
+        }
+    }
+
+    val matchedSymptomsDx = remember(allSymptomsDx, trimmed) {
+        if (trimmed.isEmpty()) allSymptomsDx.take(3)
+        else allSymptomsDx.filter {
+            it.code.contains(trimmed, ignoreCase = true) ||
+                it.id.contains(trimmed, ignoreCase = true) ||
+                it.symptomCluster.contains(trimmed, ignoreCase = true) ||
+                it.diagnosisTitle.contains(trimmed, ignoreCase = true) ||
+                it.categorySystem.contains(trimmed, ignoreCase = true) ||
+                it.clinicalNotesAndProtocol.contains(trimmed, ignoreCase = true)
+        }
+    }
+
+    val totalMatches = matchedRecords.size + matchedDrugs.size + matchedSymptomsDx.size
+
+    ObsidianBlockContainer(
+        modifier = modifier.testTag("home_combined_search_panel"),
+        shape = RoundedCornerShape(8.dp),
+        elevated = true
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "COMBINED VAULT SEARCH • ALL DATA CLASSES",
+                    fontFamily = JetBrainsMonoFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 10.sp,
+                    letterSpacing = 0.7.sp,
+                    color = obsidian.accentColor
+                )
+                Text(
+                    text = if (trimmed.isEmpty()) "Showing Top Entries ($totalMatches)" else "$totalMatches match(es)",
+                    fontFamily = JetBrainsMonoFamily,
+                    fontSize = 10.sp,
+                    color = obsidian.inkSecondary
+                )
+            }
+
+            OutlinedTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                singleLine = true,
+                placeholder = {
+                    Text(
+                        text = "Search any Patient Record, Drug, Symptom or Diagnosis...",
+                        fontSize = 12.sp
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.Search,
+                        contentDescription = null,
+                        tint = obsidian.accentColor,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                trailingIcon = {
+                    IconButton(
+                        onClick = {
+                            if (query.isNotEmpty()) onQueryChange("") else onCloseSearch()
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Clear,
+                            contentDescription = "Clear or close search",
+                            tint = obsidian.inkSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                },
+                shape = RoundedCornerShape(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("home_combined_search_input")
+            )
+
+            if (totalMatches == 0) {
+                Text(
+                    text = "No matching entries found across Records, Drugs, or Symptoms & Diagnosis.",
+                    fontFamily = PlusJakartaSansFamily,
+                    fontSize = 12.sp,
+                    color = obsidian.inkSecondary,
+                    modifier = Modifier.padding(vertical = 6.dp)
+                )
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    // 1. Matched Patient Records
+                    matchedRecords.forEach { rec ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(obsidian.pageBackground)
+                                .border(1.dp, obsidian.borderColor, RoundedCornerShape(6.dp))
+                                .clickable { onSelectRecord(rec) }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(4.dp),
+                                        color = obsidian.accentSoftBg
+                                    ) {
+                                        Text(
+                                            text = "RECORD",
+                                            fontFamily = JetBrainsMonoFamily,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 9.sp,
+                                            color = obsidian.accentColor,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = "${rec.patientName} (${rec.ageGender})",
+                                        fontFamily = SpaceGroteskFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        color = obsidian.inkPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Text(
+                                    text = "${rec.diagnosis} • ${rec.prescriptionSummary}",
+                                    fontFamily = PlusJakartaSansFamily,
+                                    fontSize = 11.sp,
+                                    color = obsidian.inkSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(4.dp),
+                                color = obsidian.accentColor
+                            ) {
+                                Text(
+                                    text = "Load",
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp,
+                                    color = obsidian.onAccentColor,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // 2. Matched Drug Directory Items
+                    matchedDrugs.forEach { drug ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(obsidian.pageBackground)
+                                .border(1.dp, obsidian.borderColor, RoundedCornerShape(6.dp))
+                                .clickable { onSelectDrug(drug) }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(4.dp),
+                                        color = obsidian.accentSoftBg
+                                    ) {
+                                        Text(
+                                            text = "DRUG",
+                                            fontFamily = JetBrainsMonoFamily,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 9.sp,
+                                            color = obsidian.accentColor,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = "${drug.name} (${drug.strengthAndForm})",
+                                        fontFamily = SpaceGroteskFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        color = obsidian.inkPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Text(
+                                    text = "${drug.defaultDosage} • ${drug.categoryAndNotes}",
+                                    fontFamily = PlusJakartaSansFamily,
+                                    fontSize = 11.sp,
+                                    color = obsidian.inkSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(4.dp),
+                                color = obsidian.accentColor
+                            ) {
+                                Text(
+                                    text = "+Rx",
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp,
+                                    color = obsidian.onAccentColor,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // 3. Matched Symptoms & Diagnosis Entries
+                    matchedSymptomsDx.forEach { entry ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(obsidian.pageBackground)
+                                .border(1.dp, obsidian.borderColor, RoundedCornerShape(6.dp))
+                                .clickable { onSelectSymptomDx(entry, true, true) }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(4.dp),
+                                        color = obsidian.accentSoftBg
+                                    ) {
+                                        Text(
+                                            text = "DX & C/O",
+                                            fontFamily = JetBrainsMonoFamily,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 9.sp,
+                                            color = obsidian.accentColor,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = "${entry.diagnosisTitle} (${entry.code})",
+                                        fontFamily = SpaceGroteskFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        color = obsidian.inkPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Text(
+                                    text = entry.symptomCluster,
+                                    fontFamily = PlusJakartaSansFamily,
+                                    fontSize = 11.sp,
+                                    color = obsidian.inkSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Surface(
+                                    onClick = { onSelectSymptomDx(entry, true, false) },
+                                    shape = RoundedCornerShape(4.dp),
+                                    color = obsidian.elevatedSurface,
+                                    border = BorderStroke(1.dp, obsidian.borderColor)
+                                ) {
+                                    Text(
+                                        text = "+C/o",
+                                        fontFamily = JetBrainsMonoFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 9.sp,
+                                        color = obsidian.inkPrimary,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                                    )
+                                }
+                                Surface(
+                                    onClick = { onSelectSymptomDx(entry, false, true) },
+                                    shape = RoundedCornerShape(4.dp),
+                                    color = obsidian.accentColor
+                                ) {
+                                    Text(
+                                        text = "+Dx",
+                                        fontFamily = JetBrainsMonoFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 9.sp,
+                                        color = obsidian.onAccentColor,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
