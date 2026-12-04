@@ -11,12 +11,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
@@ -25,6 +27,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MedicalServices
 import androidx.compose.material.icons.filled.Medication
 import androidx.compose.material.icons.filled.NoteAdd
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
@@ -122,10 +125,10 @@ fun ObsidianBlockContainer(
  * Pill-Shaped Movable & Swipeable Vertical Menu Bar in Flat Obsidian Workspace Theme.
  *
  * - Full Pill / Capsule shape (`RoundedCornerShape(percent = 50)`)
- * - No move handle, no indicator dots, no up/down arrows, and zero animations to prevent mistouches
- * - Controlled, density-aware swipe thresholds + step cooldown so swiping steps 1 tab cleanly without skipping
- * - Holding (long-pressing) and dragging moves the pill menu bar vertically and across Left/Right edges
- * - Import & Export buttons docked directly below the pill menu button
+ * - Fixed symmetric top/bottom action slots + constant pill height so the menu bar button
+ *   stays in the exact same position across all 5 pages without shifting
+ * - On HOME tab: Log to Records button is docked directly below the Home menu button
+ * - On SETTINGS tab: Import & Export buttons are docked directly below the Settings menu button
  */
 @Composable
 fun MovableSwipeableVerticalMenuBar(
@@ -142,6 +145,8 @@ fun MovableSwipeableVerticalMenuBar(
     onToggleDockSide: () -> Unit,
     onEditClicked: () -> Unit,
     onSearchClicked: () -> Unit,
+    onLogToRecordsClicked: () -> Unit = {},
+    onPrintClicked: () -> Unit = {},
     onImportClicked: () -> Unit = {},
     onExportClicked: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -169,60 +174,67 @@ fun MovableSwipeableVerticalMenuBar(
     val pillShape = RoundedCornerShape(percent = 50)
     val isLeftDocked = menuPosition.dockSide == MenuDockSide.LEFT
     val horizontalAlign = if (isLeftDocked) Alignment.Start else Alignment.End
+    val topBoxAlign = if (isLeftDocked) Alignment.BottomStart else Alignment.BottomEnd
+    val bottomBoxAlign = if (isLeftDocked) Alignment.TopStart else Alignment.TopEnd
 
     Column(
         modifier = modifier,
         horizontalAlignment = horizontalAlign,
         verticalArrangement = Arrangement.Center
     ) {
-        // Contextual Action Circles docked above the pill menu bar:
-        // - On HOME: Top button = New Note (in the Edit button slot), Bottom button = Combined All-Data Search
-        // - On RECORDS / DRUGS / SYMPTOMS_DX: Top button = Add/Edit Entry, Bottom button = Section Search
-        if (showContextualTools) {
-            val isHomeTab = currentSection == AppSection.HOME
-            val topActionCd = if (isHomeTab) "New Note" else stringResource(R.string.cd_edit_action)
-            val searchActionCd = if (isHomeTab) "Combined Vault Search" else stringResource(R.string.cd_search_action)
+        // Fixed-height Top Contextual Slot (102.dp) so the pill menu bar never shifts vertically between pages
+        Box(
+            modifier = Modifier.height(102.dp),
+            contentAlignment = topBoxAlign
+        ) {
+            if (showContextualTools) {
+                val isHomeTab = currentSection == AppSection.HOME
+                val topActionCd = if (isHomeTab) "New Note" else stringResource(R.string.cd_edit_action)
+                val searchActionCd = if (isHomeTab) "Combined Vault Search" else stringResource(R.string.cd_search_action)
 
-            Column(
-                horizontalAlignment = horizontalAlign,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.padding(bottom = 8.dp)
-            ) {
-                ObsidianCircleTile(
-                    onClick = onEditClicked,
-                    isActive = false,
-                    testTag = "docked_edit_button",
-                    contentDescription = topActionCd
+                Column(
+                    horizontalAlignment = horizontalAlign,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(bottom = 8.dp)
                 ) {
-                    Icon(
-                        imageVector = if (isHomeTab) Icons.Filled.NoteAdd else Icons.Filled.Edit,
-                        contentDescription = topActionCd,
-                        tint = obsidian.inkPrimary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+                    ObsidianCircleTile(
+                        onClick = onEditClicked,
+                        isActive = false,
+                        testTag = "docked_edit_button",
+                        contentDescription = topActionCd
+                    ) {
+                        Icon(
+                            imageVector = if (isHomeTab) Icons.Filled.NoteAdd else Icons.Filled.Edit,
+                            contentDescription = topActionCd,
+                            tint = obsidian.inkPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
 
-                ObsidianCircleTile(
-                    onClick = onSearchClicked,
-                    isActive = isSearchActive,
-                    testTag = "docked_search_button",
-                    contentDescription = searchActionCd
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Search,
-                        contentDescription = searchActionCd,
-                        tint = if (isSearchActive) obsidian.onAccentColor else obsidian.inkPrimary,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    ObsidianCircleTile(
+                        onClick = onSearchClicked,
+                        isActive = isSearchActive,
+                        testTag = "docked_search_button",
+                        contentDescription = searchActionCd
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Search,
+                            contentDescription = searchActionCd,
+                            tint = if (isSearchActive) obsidian.onAccentColor else obsidian.inkPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
         }
 
-        // PILL-SHAPED OBSIDIAN VERTICAL MENU BAR (Controlled swipe to cycle tabs, Hold & Drag to move)
+        // PILL-SHAPED OBSIDIAN VERTICAL MENU BAR (Constant height across all pages)
         val menuCd = stringResource(R.string.cd_vertical_menu)
+        val pillHeight = if (showMenuBarText) 158.dp else 78.dp
         Box(
             modifier = Modifier
                 .width(46.dp)
+                .height(pillHeight)
                 .clip(pillShape)
                 .background(if (isHoldMoveActive) obsidian.accentSoftBg else obsidian.pillMenuSurface)
                 .border(
@@ -349,26 +361,23 @@ fun MovableSwipeableVerticalMenuBar(
                             }
                         }
                     }
-                }
-                .padding(vertical = 14.dp),
+                },
             contentAlignment = Alignment.Center
         ) {
             if (showMenuBarText) {
                 // Stacked Vertical Section Letters inside the Pill (when toggled back on in Settings)
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                    modifier = Modifier
-                        .padding(vertical = 6.dp)
-                        .testTag("menu_bar_text_content")
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier.testTag("menu_bar_text_content")
                 ) {
                     currentSection.verticalTitle.forEach { char ->
                         Text(
                             text = char.toString(),
                             fontFamily = SpaceGroteskFamily,
                             fontWeight = FontWeight.Bold,
-                            fontSize = if (currentSection == AppSection.SETTINGS) 13.sp else 15.sp,
-                            lineHeight = if (currentSection == AppSection.SETTINGS) 15.sp else 17.sp,
+                            fontSize = if (currentSection == AppSection.SETTINGS) 12.sp else 14.sp,
+                            lineHeight = if (currentSection == AppSection.SETTINGS) 14.sp else 16.sp,
                             color = obsidian.inkPrimary,
                             textAlign = TextAlign.Center
                         )
@@ -378,7 +387,6 @@ fun MovableSwipeableVerticalMenuBar(
                 // Tab Icon representing the current section inside the Pill (default)
                 Box(
                     modifier = Modifier
-                        .padding(vertical = 8.dp)
                         .size(34.dp)
                         .clip(CircleShape)
                         .background(obsidian.accentSoftBg)
@@ -395,39 +403,88 @@ fun MovableSwipeableVerticalMenuBar(
             }
         }
 
-        // Database Import & Export Circles docked directly below the pill menu button (ONLY on Settings page)
-        if (currentSection == AppSection.SETTINGS) {
-            Column(
-                horizontalAlignment = horizontalAlign,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.padding(top = 8.dp)
-            ) {
-                ObsidianCircleTile(
-                    onClick = onImportClicked,
-                    isActive = false,
-                    testTag = "docked_import_button",
-                    contentDescription = "Import Database"
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.FileUpload,
-                        contentDescription = "Import Database",
-                        tint = obsidian.inkPrimary,
-                        modifier = Modifier.size(18.dp)
-                    )
+        // Fixed-height Bottom Contextual Slot (102.dp) directly below the pill menu bar:
+        // - On HOME: Log to Records button + Print/PDF button right below the Home button
+        // - On SETTINGS: Import & Export database buttons right below the Settings button
+        Box(
+            modifier = Modifier.height(102.dp),
+            contentAlignment = bottomBoxAlign
+        ) {
+            when (currentSection) {
+                AppSection.HOME -> {
+                    Column(
+                        horizontalAlignment = horizontalAlign,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(top = 8.dp)
+                    ) {
+                        ObsidianCircleTile(
+                            onClick = onLogToRecordsClicked,
+                            isActive = true,
+                            testTag = "save_prescription_button",
+                            contentDescription = "Log to Records"
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CheckCircle,
+                                contentDescription = "Log to Records",
+                                tint = obsidian.onAccentColor,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+
+                        ObsidianCircleTile(
+                            onClick = onPrintClicked,
+                            isActive = false,
+                            testTag = "docked_print_pdf_button",
+                            contentDescription = "Print or Export PDF"
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Print,
+                                contentDescription = "Print or Export PDF",
+                                tint = obsidian.inkPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                 }
 
-                ObsidianCircleTile(
-                    onClick = onExportClicked,
-                    isActive = false,
-                    testTag = "docked_export_button",
-                    contentDescription = "Export Database"
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.FileDownload,
-                        contentDescription = "Export Database",
-                        tint = obsidian.inkPrimary,
-                        modifier = Modifier.size(18.dp)
-                    )
+                AppSection.SETTINGS -> {
+                    Column(
+                        horizontalAlignment = horizontalAlign,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(top = 8.dp)
+                    ) {
+                        ObsidianCircleTile(
+                            onClick = onImportClicked,
+                            isActive = false,
+                            testTag = "docked_import_button",
+                            contentDescription = "Import Database"
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.FileUpload,
+                                contentDescription = "Import Database",
+                                tint = obsidian.inkPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+
+                        ObsidianCircleTile(
+                            onClick = onExportClicked,
+                            isActive = false,
+                            testTag = "docked_export_button",
+                            contentDescription = "Export Database"
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.FileDownload,
+                                contentDescription = "Export Database",
+                                tint = obsidian.inkPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+
+                else -> {
+                    // Empty fixed-height slot so the pill menu bar button stays in the exact same position
                 }
             }
         }

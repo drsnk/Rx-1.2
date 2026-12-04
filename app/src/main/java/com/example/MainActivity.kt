@@ -40,12 +40,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.PrescriptionPdfPrinter
 import com.example.model.AppSection
 import com.example.model.DatabaseExportFormat
 import com.example.model.DatabaseScope
 import com.example.model.MenuDockSide
 import com.example.ui.components.MovableSwipeableVerticalMenuBar
 import com.example.ui.components.ObsidianPageBackdrop
+import com.example.ui.components.PrescriptionPrintPreviewDialog
 import com.example.ui.components.RawDatabaseEditorDialog
 import com.example.ui.screens.DrugsScreen
 import com.example.ui.screens.HomeScreen
@@ -166,6 +168,30 @@ fun MedGlassApp(
         }
     }
 
+    // Zero-permission SAF Launcher to save formatted Prescription .PDF file in the configured page size
+    val createPdfDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { outStream ->
+                    PrescriptionPdfPrinter.writePdfToStream(
+                        outputStream = outStream,
+                        form = uiState.prescriptionForm,
+                        clinicProfile = uiState.clinicProfile,
+                        temperatureUnit = uiState.temperatureUnit,
+                        pageSize = uiState.printPageSize
+                    )
+                }
+            }.onSuccess {
+                viewModel.closePrintPreviewDialog()
+                viewModel.postStatusMessage("Saved Prescription PDF (${uiState.printPageSize.shortTitle})")
+            }.onFailure { err ->
+                viewModel.postStatusMessage("PDF save failed: ${err.message ?: "Write error"}")
+            }
+        }
+    }
+
     val launchImportFile: (DatabaseScope) -> Unit = { scope ->
         pendingImportScope = scope
         viewModel.setSelectedDatabaseScope(scope)
@@ -246,6 +272,7 @@ fun MedGlassApp(
                         formState = uiState.prescriptionForm,
                         clinicProfile = uiState.clinicProfile,
                         temperatureUnit = uiState.temperatureUnit,
+                        printPageSize = uiState.printPageSize,
                         dockSide = uiState.menuBarPosition.dockSide,
                         allRecords = uiState.patientRecords,
                         quickDrugs = uiState.drugDirectory,
@@ -257,6 +284,7 @@ fun MedGlassApp(
                         onCloseSearch = viewModel::toggleHomeSearch,
                         onUpdateForm = viewModel::updatePrescriptionForm,
                         onSaveToRecords = viewModel::saveCurrentPrescriptionToRecords,
+                        onPrintPrescription = viewModel::openPrintPreviewDialog,
                         onLoadRecordToPad = viewModel::loadRecordOntoPad,
                         onQuickAddDrug = viewModel::appendDrugToPrescription,
                         onApplySymptomDx = viewModel::applySymptomOrDiagnosisToPad,
@@ -325,6 +353,7 @@ fun MedGlassApp(
                         isDarkMode = uiState.isDarkMode,
                         obsidianConfig = uiState.obsidianTheme,
                         temperatureUnit = uiState.temperatureUnit,
+                        printPageSize = uiState.printPageSize,
                         menuPosition = uiState.menuBarPosition,
                         showMenuBarText = uiState.showMenuBarText,
                         showGridLinesOnPad = uiState.showGridLinesOnPad,
@@ -336,6 +365,8 @@ fun MedGlassApp(
                         symptomsDxCount = uiState.symptomsDxDatabase.size,
                         onSetDarkMode = viewModel::setDarkMode,
                         onSetTemperatureUnit = viewModel::setTemperatureUnit,
+                        onSetPrintPageSize = viewModel::setPrintPageSize,
+                        onOpenPrintPreview = viewModel::openPrintPreviewDialog,
                         onUpdateObsidianTheme = viewModel::updateObsidianTheme,
                         onResetObsidianTheme = viewModel::resetObsidianThemeDefaults,
                         onUpdateMenuPosition = viewModel::updateMenuBarPosition,
@@ -406,6 +437,8 @@ fun MedGlassApp(
                         else -> {}
                     }
                 },
+                onLogToRecordsClicked = viewModel::saveCurrentPrescriptionToRecords,
+                onPrintClicked = viewModel::openPrintPreviewDialog,
                 onImportClicked = {
                     launchImportFile(activeSectionDatabaseScope)
                 },
@@ -447,6 +480,36 @@ fun MedGlassApp(
                         )
                     }
                 }
+            }
+
+            // Formatted Printable Prescription Preview & PDF Export Modal
+            if (uiState.isPrintPreviewDialogOpen) {
+                PrescriptionPrintPreviewDialog(
+                    formState = uiState.prescriptionForm,
+                    clinicProfile = uiState.clinicProfile,
+                    temperatureUnit = uiState.temperatureUnit,
+                    selectedPageSize = uiState.printPageSize,
+                    onSelectPageSize = viewModel::setPrintPageSize,
+                    onSystemPrintClicked = {
+                        viewModel.closePrintPreviewDialog()
+                        PrescriptionPdfPrinter.printViaSystemPrintManager(
+                            context = context,
+                            form = uiState.prescriptionForm,
+                            clinicProfile = uiState.clinicProfile,
+                            temperatureUnit = uiState.temperatureUnit,
+                            pageSize = uiState.printPageSize,
+                            onStatusMessage = viewModel::postStatusMessage
+                        )
+                    },
+                    onSavePdfFileClicked = {
+                        val fileName = PrescriptionPdfPrinter.suggestedPdfFileName(
+                            form = uiState.prescriptionForm,
+                            pageSize = uiState.printPageSize
+                        )
+                        createPdfDocumentLauncher.launch(fileName)
+                    },
+                    onDismiss = viewModel::closePrintPreviewDialog
+                )
             }
 
             // Raw Database JSON/CSV Inspector & Direct Paste Import Dialog

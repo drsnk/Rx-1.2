@@ -28,6 +28,38 @@ enum class TemperatureUnit(val symbol: String, val displayName: String) {
     CELSIUS("°C", "Celsius (°C)")
 }
 
+enum class PrescriptionPageSize(
+    val shortTitle: String,
+    val dimensionsLabel: String,
+    val widthPoints: Int,
+    val heightPoints: Int
+) {
+    A4(
+        shortTitle = "A4",
+        dimensionsLabel = "210 × 297 mm • Standard Full Sheet",
+        widthPoints = 595,
+        heightPoints = 842
+    ),
+    A5(
+        shortTitle = "A5",
+        dimensionsLabel = "148 × 210 mm • Clinical Rx Pad",
+        widthPoints = 420,
+        heightPoints = 595
+    ),
+    LETTER(
+        shortTitle = "US Letter",
+        dimensionsLabel = "8.5 × 11 in • 216 × 279 mm",
+        widthPoints = 612,
+        heightPoints = 792
+    ),
+    B5(
+        shortTitle = "B5",
+        dimensionsLabel = "182 × 257 mm • Medium Medical Pad",
+        widthPoints = 516,
+        heightPoints = 729
+    )
+}
+
 enum class ObsidianAccentPreset(
     val label: String,
     val darkAccentHex: Long,
@@ -90,7 +122,7 @@ data class PrescriptionFormState(
     val weight: String = "61",
     val bp: String = "118/76",
     val hr: String = "72",
-    val temp: String = "98.4",
+    val temp: String = "36.9",
     val spo2: String = "99",
     val chiefComplaint: String = "Persistent dry cough for 5 days, mild evening fatigue, seasonal throat irritation.",
     val diagnosis: String = "Acute Upper Respiratory Tract Sub-Inflammation (J06.9)",

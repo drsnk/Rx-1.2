@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.LocalHospital
 import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SwipeVertical
 import androidx.compose.material.icons.filled.Thermostat
@@ -58,6 +59,7 @@ import com.example.model.MenuBarPosition
 import com.example.model.MenuDockSide
 import com.example.model.ObsidianAccentPreset
 import com.example.model.ObsidianThemeConfig
+import com.example.model.PrescriptionPageSize
 import com.example.model.TemperatureUnit
 import com.example.ui.components.ClientDatabaseManagerCard
 import com.example.ui.components.ObsidianBlockContainer
@@ -74,6 +76,7 @@ fun SettingsScreen(
     isDarkMode: Boolean,
     obsidianConfig: ObsidianThemeConfig,
     temperatureUnit: TemperatureUnit,
+    printPageSize: PrescriptionPageSize,
     menuPosition: MenuBarPosition,
     showMenuBarText: Boolean,
     showGridLinesOnPad: Boolean,
@@ -85,6 +88,8 @@ fun SettingsScreen(
     symptomsDxCount: Int,
     onSetDarkMode: (Boolean) -> Unit,
     onSetTemperatureUnit: (TemperatureUnit) -> Unit,
+    onSetPrintPageSize: (PrescriptionPageSize) -> Unit,
+    onOpenPrintPreview: () -> Unit,
     onUpdateObsidianTheme: ((ObsidianThemeConfig) -> ObsidianThemeConfig) -> Unit,
     onResetObsidianTheme: () -> Unit,
     onUpdateMenuPosition: (MenuDockSide, Float) -> Unit,
@@ -243,6 +248,148 @@ fun SettingsScreen(
                 ) {
                     Text(
                         text = "Permanent Vitals Units: Age (yrs) • Weight (kg) • BP (mmHg) • HR (bpm) • Temp (${temperatureUnit.symbol}) • SpO2 (%)",
+                        fontFamily = JetBrainsMonoFamily,
+                        fontSize = 10.sp,
+                        color = obsidian.inkSecondary,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                    )
+                }
+            }
+        }
+
+        // CARD 1B: PRESCRIPTION PRINT & PDF PAGE SIZE SETTINGS
+        ObsidianBlockContainer(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_print_page_size_card"),
+            shape = RoundedCornerShape(8.dp),
+            elevated = false
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(obsidian.accentSoftBg),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Print,
+                                contentDescription = null,
+                                tint = obsidian.accentColor,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = "Prescription Print & PDF Page Size",
+                                fontFamily = SpaceGroteskFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp,
+                                color = obsidian.inkPrimary
+                            )
+                            Text(
+                                text = "Choose paper format for PDF export & system printing",
+                                fontFamily = PlusJakartaSansFamily,
+                                fontSize = 11.sp,
+                                color = obsidian.inkSecondary
+                            )
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = onOpenPrintPreview,
+                        shape = RoundedCornerShape(6.dp),
+                        border = BorderStroke(1.dp, obsidian.accentColor),
+                        modifier = Modifier.testTag("settings_open_print_preview_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Print,
+                            contentDescription = "Print Preview",
+                            tint = obsidian.accentColor,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Preview PDF",
+                            fontFamily = SpaceGroteskFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            color = obsidian.inkPrimary
+                        )
+                    }
+                }
+
+                // 2x2 Grid of Page Size Options (A4, A5, US Letter, B5)
+                val rows = PrescriptionPageSize.entries.chunked(2)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    rows.forEach { rowItems ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            rowItems.forEach { sizeOption ->
+                                val selected = sizeOption == printPageSize
+                                Surface(
+                                    onClick = { onSetPrintPageSize(sizeOption) },
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = if (selected) obsidian.accentColor else obsidian.elevatedSurface,
+                                    border = BorderStroke(
+                                        width = 1.dp,
+                                        color = if (selected) obsidian.accentColor else obsidian.borderColor
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("select_page_size_${sizeOption.name.lowercase()}")
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = sizeOption.shortTitle,
+                                            fontFamily = JetBrainsMonoFamily,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 14.sp,
+                                            color = if (selected) obsidian.onAccentColor else obsidian.inkPrimary
+                                        )
+                                        Text(
+                                            text = sizeOption.dimensionsLabel,
+                                            fontFamily = PlusJakartaSansFamily,
+                                            fontSize = 10.sp,
+                                            color = if (selected) obsidian.onAccentColor.copy(alpha = 0.9f) else obsidian.inkSecondary,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = obsidian.pageBackground,
+                    border = BorderStroke(1.dp, obsidian.borderColor),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Print Format Order: Hospital Header (Name, Address, Contact) → Patient Details (Excludes Phone & Address) → C/o → Dx → Rx → Labs → Seal & Doctor",
                         fontFamily = JetBrainsMonoFamily,
                         fontSize = 10.sp,
                         color = obsidian.inkSecondary,

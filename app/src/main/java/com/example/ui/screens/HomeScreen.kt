@@ -24,23 +24,27 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,6 +66,7 @@ import com.example.model.DrugItem
 import com.example.model.MenuDockSide
 import com.example.model.PatientRecord
 import com.example.model.PrescriptionFormState
+import com.example.model.PrescriptionPageSize
 import com.example.model.SymptomDiagnosisEntry
 import com.example.model.TemperatureUnit
 import com.example.ui.components.ObsidianBlockContainer
@@ -77,6 +82,7 @@ fun HomeScreen(
     formState: PrescriptionFormState,
     clinicProfile: ClinicProfile,
     temperatureUnit: TemperatureUnit,
+    printPageSize: PrescriptionPageSize = PrescriptionPageSize.A4,
     dockSide: MenuDockSide,
     allRecords: List<PatientRecord>,
     quickDrugs: List<DrugItem>,
@@ -88,6 +94,7 @@ fun HomeScreen(
     onCloseSearch: () -> Unit,
     onUpdateForm: ((PrescriptionFormState) -> PrescriptionFormState) -> Unit,
     onSaveToRecords: () -> Unit,
+    onPrintPrescription: () -> Unit = {},
     onLoadRecordToPad: (PatientRecord) -> Unit,
     onQuickAddDrug: (DrugItem) -> Unit,
     onApplySymptomDx: (SymptomDiagnosisEntry, Boolean, Boolean) -> Unit,
@@ -346,90 +353,6 @@ fun HomeScreen(
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // CLINICAL LOGIC ENGINE HEADER BAR (Vitals signals + 1-Tap Smart Auto-Fill for C/o, Dx, Rx & Labs)
-                val topMatch = suggestionReport.diagnosisSuggestions.firstOrNull()
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = obsidian.pageBackground,
-                    border = BorderStroke(1.dp, obsidian.accentColor.copy(alpha = 0.55f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("clinical_logic_engine_bar")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = obsidian.accentColor,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(
-                                    text = "LOGIC ENGINE • CLINICAL SUGGESTIONS",
-                                    fontFamily = JetBrainsMonoFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 10.sp,
-                                    color = obsidian.accentColor
-                                )
-                            }
-
-                            if (topMatch != null) {
-                                Surface(
-                                    onClick = {
-                                        onApplySmartClinicalBundle(
-                                            topMatch.entry,
-                                            topMatch.extractedRxRegimens,
-                                            suggestionReport.labWorkSuggestions.take(3)
-                                        )
-                                    },
-                                    shape = RoundedCornerShape(4.dp),
-                                    color = obsidian.accentColor,
-                                    modifier = Modifier.testTag("logic_engine_autofill_all_button")
-                                ) {
-                                    Text(
-                                        text = "Auto-Fill (${topMatch.entry.code})",
-                                        fontFamily = JetBrainsMonoFamily,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 10.sp,
-                                        color = obsidian.onAccentColor,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
-                                }
-                            }
-                        }
-
-                        if (suggestionReport.vitalAlerts.isNotEmpty()) {
-                            Text(
-                                text = "Vitals Signals: ${suggestionReport.vitalAlerts.joinToString(" • ")}",
-                                fontFamily = JetBrainsMonoFamily,
-                                fontSize = 10.sp,
-                                color = obsidian.inkPrimary
-                            )
-                        } else if (topMatch != null) {
-                            Text(
-                                text = "Top Protocol Match: ${topMatch.entry.diagnosisTitle} (${topMatch.entry.code}) • ${topMatch.matchReason}",
-                                fontFamily = PlusJakartaSansFamily,
-                                fontSize = 11.sp,
-                                color = obsidian.inkSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-
                 // C/o: Chief Complaints Section
                 ClinicalSectionField(
                     badgeText = stringResource(R.string.label_co),
@@ -441,47 +364,12 @@ fun HomeScreen(
                     onValueChange = { value -> onUpdateForm { it.copy(chiefComplaint = value) } }
                 )
 
-                // Logic Engine Suggested Symptoms (C/o)
-                if (suggestionReport.symptomSuggestions.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(
-                            text = "Suggested Correlated Symptoms (+C/o):",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = obsidian.inkSecondary
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            suggestionReport.symptomSuggestions.take(5).forEach { symptom ->
-                                AssistChip(
-                                    onClick = { onAppendSymptomSuggestion(symptom) },
-                                    shape = RoundedCornerShape(6.dp),
-                                    label = {
-                                        Text(
-                                            text = "+ ${symptom.take(30)}",
-                                            fontSize = 10.sp,
-                                            fontFamily = JetBrainsMonoFamily,
-                                            fontWeight = FontWeight.Medium
-                                        )
-                                    },
-                                    colors = AssistChipDefaults.assistChipColors(
-                                        containerColor = obsidian.elevatedSurface,
-                                        labelColor = obsidian.inkPrimary
-                                    ),
-                                    border = BorderStroke(1.dp, obsidian.borderColor)
-                                )
-                            }
-                        }
-                    }
-                }
-
                 HorizontalDivider(
                     thickness = 1.dp,
                     color = obsidian.borderColor
                 )
 
-                // Dx: Diagnosis Section + Logic Engine Scored Differential Diagnoses
+                // Dx: Diagnosis Section
                 ClinicalSectionField(
                     badgeText = stringResource(R.string.label_dx),
                     subtitle = "Provisional / Final Diagnosis",
@@ -491,40 +379,6 @@ fun HomeScreen(
                     testTag = "input_diagnosis",
                     onValueChange = { value -> onUpdateForm { it.copy(diagnosis = value) } }
                 )
-
-                // Logic Engine Scored Differential Diagnoses Chips
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(
-                        text = "Logic Engine Suggested Diagnoses (#ICD-10):",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = obsidian.inkSecondary
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        suggestionReport.diagnosisSuggestions.take(4).forEach { scored ->
-                            val entry = scored.entry
-                            AssistChip(
-                                onClick = { onApplySymptomDx(entry, false, true) },
-                                shape = RoundedCornerShape(6.dp),
-                                label = {
-                                    Text(
-                                        text = "#${entry.code} ${entry.diagnosisTitle.take(22)}",
-                                        fontSize = 10.sp,
-                                        fontFamily = JetBrainsMonoFamily,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                },
-                                colors = AssistChipDefaults.assistChipColors(
-                                    containerColor = obsidian.accentSoftBg,
-                                    labelColor = obsidian.accentColor
-                                ),
-                                border = BorderStroke(1.dp, obsidian.accentColor.copy(alpha = 0.4f))
-                            )
-                        }
-                    }
-                }
 
                 HorizontalDivider(
                     thickness = 1.dp,
@@ -536,50 +390,11 @@ fun HomeScreen(
                     badgeText = stringResource(R.string.label_rx),
                     subtitle = "Medications, Dosage & Regimen",
                     value = formState.prescription,
-                    placeholder = "Tap suggested Rx below or type prescription regimen...",
+                    placeholder = "Enter prescription medications, dosage & duration...",
                     minLines = 5,
                     testTag = "input_prescription",
                     onValueChange = { value -> onUpdateForm { it.copy(prescription = value) } }
                 )
-
-                // Logic Engine Suggested Prescriptions (Formulary Wikilinks + Matched Protocol Regimens)
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "Suggested Prescriptions & Formulary Links (+Rx):",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = obsidian.inkSecondary
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        suggestionReport.prescriptionSuggestions.take(5).forEach { rxSug ->
-                            AssistChip(
-                                onClick = {
-                                    if (rxSug.linkedDrug != null) {
-                                        onQuickAddDrug(rxSug.linkedDrug)
-                                    } else {
-                                        onAppendPrescriptionSuggestion(rxSug.fullRegimenLine)
-                                    }
-                                },
-                                shape = RoundedCornerShape(6.dp),
-                                label = {
-                                    Text(
-                                        text = rxSug.displayChipLabel,
-                                        fontSize = 10.sp,
-                                        fontFamily = JetBrainsMonoFamily,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                },
-                                colors = AssistChipDefaults.assistChipColors(
-                                    containerColor = obsidian.elevatedSurface,
-                                    labelColor = obsidian.accentColor
-                                ),
-                                border = BorderStroke(1.dp, obsidian.borderColor)
-                            )
-                        }
-                    }
-                }
 
                 HorizontalDivider(
                     thickness = 1.dp,
@@ -591,49 +406,14 @@ fun HomeScreen(
                     badgeText = stringResource(R.string.label_labs),
                     subtitle = "Lab Works, Imaging & Diagnostic Panel",
                     value = formState.labWorks,
-                    placeholder = "Tap suggested lab works below or type diagnostic orders...",
+                    placeholder = "Enter laboratory works & diagnostic investigations...",
                     minLines = 3,
                     testTag = "input_lab_works",
                     onValueChange = { value -> onUpdateForm { it.copy(labWorks = value) } }
                 )
 
-                // Logic Engine Suggested Lab Works Chips
-                if (suggestionReport.labWorkSuggestions.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = "Suggested Lab Works & Investigations (+Labs):",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = obsidian.inkSecondary
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            suggestionReport.labWorkSuggestions.take(5).forEach { labItem ->
-                                AssistChip(
-                                    onClick = { onAppendLabWorkSuggestion(labItem) },
-                                    shape = RoundedCornerShape(6.dp),
-                                    label = {
-                                        Text(
-                                            text = "+Lab: ${labItem.take(30)}",
-                                            fontSize = 10.sp,
-                                            fontFamily = JetBrainsMonoFamily,
-                                            fontWeight = FontWeight.Medium
-                                        )
-                                    },
-                                    colors = AssistChipDefaults.assistChipColors(
-                                        containerColor = obsidian.accentSoftBg,
-                                        labelColor = obsidian.accentColor
-                                    ),
-                                    border = BorderStroke(1.dp, obsidian.accentColor.copy(alpha = 0.4f))
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Action Row + Signature/Seal & Doctor Name
-                // Note: "New Note" has been moved to the docked edit button above the menu bar on the Home tab
+                // Print / PDF Action + Signature/Seal & Doctor Name Row
+                // Note: "New Note" is docked above the Home menu button and "Log to Records" is docked right below the Home menu button
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -641,27 +421,26 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.Bottom
                 ) {
-                    Button(
-                        onClick = onSaveToRecords,
+                    OutlinedButton(
+                        onClick = onPrintPrescription,
                         shape = RoundedCornerShape(6.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = obsidian.accentColor,
-                            contentColor = obsidian.onAccentColor
-                        ),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                        modifier = Modifier.testTag("save_prescription_button")
+                        border = BorderStroke(1.dp, obsidian.accentColor),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.testTag("home_print_pdf_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.CheckCircle,
-                            contentDescription = "Save to Records",
+                            imageVector = Icons.Filled.Print,
+                            contentDescription = "Print or Save PDF",
+                            tint = obsidian.accentColor,
                             modifier = Modifier.size(15.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "Log to Records",
+                            text = "Print / PDF (${printPageSize.shortTitle})",
                             fontFamily = SpaceGroteskFamily,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp
+                            fontSize = 12.sp,
+                            color = obsidian.inkPrimary
                         )
                     }
 
@@ -773,6 +552,306 @@ fun HomeScreen(
                         color = obsidian.inkSecondary,
                         textAlign = TextAlign.Center
                     )
+                }
+            }
+        }
+
+        // COLLAPSIBLE LOGIC ENGINE SECTION AT THE END OF THE HOME PAGE (Collapsed / Hidden by default)
+        var isLogicEngineExpanded by remember { mutableStateOf(false) }
+        val topMatch = suggestionReport.diagnosisSuggestions.firstOrNull()
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        ObsidianBlockContainer(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("clinical_logic_engine_bar"),
+            shape = RoundedCornerShape(8.dp),
+            elevated = false
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { isLogicEngineExpanded = !isLogicEngineExpanded }
+                        .testTag("toggle_logic_engine_button"),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AutoAwesome,
+                            contentDescription = null,
+                            tint = obsidian.accentColor,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Column {
+                            Text(
+                                text = "LOGIC ENGINE • CLINICAL SUGGESTIONS",
+                                fontFamily = JetBrainsMonoFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                color = obsidian.accentColor
+                            )
+                            Text(
+                                text = if (isLogicEngineExpanded) {
+                                    "Tap to collapse suggestions for C/o, Dx, Rx & Labs"
+                                } else {
+                                    val matchLabel = topMatch?.let { "Top Match: ${it.entry.code}" } ?: "Ready"
+                                    "Collapsed • $matchLabel • Tap to expand suggestions"
+                                },
+                                fontFamily = PlusJakartaSansFamily,
+                                fontSize = 10.sp,
+                                color = obsidian.inkSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Surface(
+                        onClick = { isLogicEngineExpanded = !isLogicEngineExpanded },
+                        shape = RoundedCornerShape(5.dp),
+                        color = obsidian.elevatedSurface,
+                        border = BorderStroke(1.dp, obsidian.borderColor)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = if (isLogicEngineExpanded) "Hide" else "Expand",
+                                fontFamily = JetBrainsMonoFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.sp,
+                                color = obsidian.inkPrimary
+                            )
+                            Icon(
+                                imageVector = if (isLogicEngineExpanded) {
+                                    Icons.Filled.KeyboardArrowUp
+                                } else {
+                                    Icons.Filled.KeyboardArrowDown
+                                },
+                                contentDescription = if (isLogicEngineExpanded) "Collapse Logic Engine" else "Expand Logic Engine",
+                                tint = obsidian.accentColor,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (isLogicEngineExpanded) {
+                    HorizontalDivider(thickness = 1.dp, color = obsidian.borderColor)
+
+                    // Vitals Signals + 1-Tap Auto-Fill Bar
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            if (suggestionReport.vitalAlerts.isNotEmpty()) {
+                                Text(
+                                    text = "Vitals Signals: ${suggestionReport.vitalAlerts.joinToString(" • ")}",
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontSize = 10.sp,
+                                    color = obsidian.inkPrimary
+                                )
+                            }
+                            if (topMatch != null) {
+                                Text(
+                                    text = "Top Protocol: ${topMatch.entry.diagnosisTitle} (${topMatch.entry.code}) • ${topMatch.matchReason}",
+                                    fontFamily = PlusJakartaSansFamily,
+                                    fontSize = 11.sp,
+                                    color = obsidian.inkSecondary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        if (topMatch != null) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Surface(
+                                onClick = {
+                                    onApplySmartClinicalBundle(
+                                        topMatch.entry,
+                                        topMatch.extractedRxRegimens,
+                                        suggestionReport.labWorkSuggestions.take(3)
+                                    )
+                                },
+                                shape = RoundedCornerShape(5.dp),
+                                color = obsidian.accentColor,
+                                modifier = Modifier.testTag("logic_engine_autofill_all_button")
+                            ) {
+                                Text(
+                                    text = "Auto-Fill (${topMatch.entry.code})",
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp,
+                                    color = obsidian.onAccentColor,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // 1. Suggested Symptoms (+C/o)
+                    if (suggestionReport.symptomSuggestions.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                text = "Suggested Correlated Symptoms (+C/o):",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = obsidian.inkSecondary
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                suggestionReport.symptomSuggestions.take(5).forEach { symptom ->
+                                    AssistChip(
+                                        onClick = { onAppendSymptomSuggestion(symptom) },
+                                        shape = RoundedCornerShape(6.dp),
+                                        label = {
+                                            Text(
+                                                text = "+ ${symptom.take(30)}",
+                                                fontSize = 10.sp,
+                                                fontFamily = JetBrainsMonoFamily,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        },
+                                        colors = AssistChipDefaults.assistChipColors(
+                                            containerColor = obsidian.elevatedSurface,
+                                            labelColor = obsidian.inkPrimary
+                                        ),
+                                        border = BorderStroke(1.dp, obsidian.borderColor)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 2. Suggested Diagnoses (#ICD-10)
+                    if (suggestionReport.diagnosisSuggestions.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                text = "Suggested Diagnoses (#ICD-10):",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = obsidian.inkSecondary
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                suggestionReport.diagnosisSuggestions.take(4).forEach { scored ->
+                                    val entry = scored.entry
+                                    AssistChip(
+                                        onClick = { onApplySymptomDx(entry, false, true) },
+                                        shape = RoundedCornerShape(6.dp),
+                                        label = {
+                                            Text(
+                                                text = "#${entry.code} ${entry.diagnosisTitle.take(22)}",
+                                                fontSize = 10.sp,
+                                                fontFamily = JetBrainsMonoFamily,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        },
+                                        colors = AssistChipDefaults.assistChipColors(
+                                            containerColor = obsidian.accentSoftBg,
+                                            labelColor = obsidian.accentColor
+                                        ),
+                                        border = BorderStroke(1.dp, obsidian.accentColor.copy(alpha = 0.4f))
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 3. Suggested Prescriptions & Formulary Links (+Rx)
+                    if (suggestionReport.prescriptionSuggestions.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "Suggested Prescriptions & Formulary Links (+Rx):",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = obsidian.inkSecondary
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                suggestionReport.prescriptionSuggestions.take(5).forEach { rxSug ->
+                                    AssistChip(
+                                        onClick = {
+                                            if (rxSug.linkedDrug != null) {
+                                                onQuickAddDrug(rxSug.linkedDrug)
+                                            } else {
+                                                onAppendPrescriptionSuggestion(rxSug.fullRegimenLine)
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(6.dp),
+                                        label = {
+                                            Text(
+                                                text = rxSug.displayChipLabel,
+                                                fontSize = 10.sp,
+                                                fontFamily = JetBrainsMonoFamily,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        },
+                                        colors = AssistChipDefaults.assistChipColors(
+                                            containerColor = obsidian.elevatedSurface,
+                                            labelColor = obsidian.accentColor
+                                        ),
+                                        border = BorderStroke(1.dp, obsidian.borderColor)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 4. Suggested Lab Works & Investigations (+Labs)
+                    if (suggestionReport.labWorkSuggestions.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "Suggested Lab Works & Investigations (+Labs):",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = obsidian.inkSecondary
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                suggestionReport.labWorkSuggestions.take(5).forEach { labItem ->
+                                    AssistChip(
+                                        onClick = { onAppendLabWorkSuggestion(labItem) },
+                                        shape = RoundedCornerShape(6.dp),
+                                        label = {
+                                            Text(
+                                                text = "+Lab: ${labItem.take(30)}",
+                                                fontSize = 10.sp,
+                                                fontFamily = JetBrainsMonoFamily,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        },
+                                        colors = AssistChipDefaults.assistChipColors(
+                                            containerColor = obsidian.accentSoftBg,
+                                            labelColor = obsidian.accentColor
+                                        ),
+                                        border = BorderStroke(1.dp, obsidian.accentColor.copy(alpha = 0.4f))
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

@@ -15,6 +15,7 @@ import com.example.model.MenuDockSide
 import com.example.model.ObsidianThemeConfig
 import com.example.model.PatientRecord
 import com.example.model.PrescriptionFormState
+import com.example.model.PrescriptionPageSize
 import com.example.model.SymptomDiagnosisEntry
 import com.example.model.TemperatureUnit
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,7 +28,9 @@ data class MedGlassUiState(
     val currentSection: AppSection = AppSection.HOME,
     val isDarkMode: Boolean = true,
     val obsidianTheme: ObsidianThemeConfig = ObsidianThemeConfig(),
-    val temperatureUnit: TemperatureUnit = TemperatureUnit.FAHRENHEIT,
+    val temperatureUnit: TemperatureUnit = TemperatureUnit.CELSIUS,
+    val printPageSize: PrescriptionPageSize = PrescriptionPageSize.A4,
+    val isPrintPreviewDialogOpen: Boolean = false,
     val menuBarPosition: MenuBarPosition = MenuBarPosition(
         dockSide = MenuDockSide.RIGHT,
         verticalBias = 0.0f
@@ -139,6 +142,23 @@ class MedGlassViewModel : ViewModel() {
                 statusBannerMessage = "Temperature unit set to ${unit.displayName}"
             )
         }
+    }
+
+    fun setPrintPageSize(pageSize: PrescriptionPageSize) {
+        _uiState.update {
+            it.copy(
+                printPageSize = pageSize,
+                statusBannerMessage = "Print & PDF page size set to ${pageSize.shortTitle} (${pageSize.dimensionsLabel})"
+            )
+        }
+    }
+
+    fun openPrintPreviewDialog() {
+        _uiState.update { it.copy(isPrintPreviewDialogOpen = true) }
+    }
+
+    fun closePrintPreviewDialog() {
+        _uiState.update { it.copy(isPrintPreviewDialogOpen = false) }
     }
 
     fun updateObsidianTheme(transform: (ObsidianThemeConfig) -> ObsidianThemeConfig) {
