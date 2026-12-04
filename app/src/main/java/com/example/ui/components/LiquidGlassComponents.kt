@@ -18,6 +18,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.FolderShared
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MedicalServices
@@ -123,6 +125,7 @@ fun ObsidianBlockContainer(
  * - No move handle, no indicator dots, no up/down arrows, and zero animations to prevent mistouches
  * - Controlled, density-aware swipe thresholds + step cooldown so swiping steps 1 tab cleanly without skipping
  * - Holding (long-pressing) and dragging moves the pill menu bar vertically and across Left/Right edges
+ * - Import & Export buttons docked directly below the pill menu button
  */
 @Composable
 fun MovableSwipeableVerticalMenuBar(
@@ -139,6 +142,8 @@ fun MovableSwipeableVerticalMenuBar(
     onToggleDockSide: () -> Unit,
     onEditClicked: () -> Unit,
     onSearchClicked: () -> Unit,
+    onImportClicked: () -> Unit = {},
+    onExportClicked: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val obsidian = LocalObsidianTheme.current
@@ -385,6 +390,43 @@ fun MovableSwipeableVerticalMenuBar(
                         contentDescription = currentSection.displayTitle,
                         tint = obsidian.inkPrimary,
                         modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+
+        // Database Import & Export Circles docked directly below the pill menu button (ONLY on Settings page)
+        if (currentSection == AppSection.SETTINGS) {
+            Column(
+                horizontalAlignment = horizontalAlign,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(top = 8.dp)
+            ) {
+                ObsidianCircleTile(
+                    onClick = onImportClicked,
+                    isActive = false,
+                    testTag = "docked_import_button",
+                    contentDescription = "Import Database"
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.FileUpload,
+                        contentDescription = "Import Database",
+                        tint = obsidian.inkPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                ObsidianCircleTile(
+                    onClick = onExportClicked,
+                    isActive = false,
+                    testTag = "docked_export_button",
+                    contentDescription = "Export Database"
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.FileDownload,
+                        contentDescription = "Export Database",
+                        tint = obsidian.inkPrimary,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }

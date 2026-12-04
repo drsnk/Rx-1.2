@@ -13,6 +13,8 @@
     <string name="label_date">Date:</string>
     <string name="label_age">Age:</string>
     <string name="label_gender">Gender:</string>
+    <string name="label_contact">Contact:</string>
+    <string name="label_address">Address:</string>
     <string name="label_weight">Weight:</string>
     <string name="label_bp">BP:</string>
     <string name="label_hr">HR:</string>
@@ -21,6 +23,7 @@
     <string name="label_co">C/o:</string>
     <string name="label_dx">Dx:</string>
     <string name="label_rx">Rx:</string>
+    <string name="label_labs">Labs:</string>
     <string name="label_signature_seal">Signature/Seal</string>
     <string name="cd_toggle_theme">Toggle Light or Dark theme</string>
     <string name="cd_open_glass_tuner">Open iOS Liquid Glass Tuner</string>

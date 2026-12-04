@@ -2,6 +2,7 @@ package com.example.viewmodel
 
 import android.content.Context
 import androidx.lifecycle.ViewModel
+import com.example.data.Icd10ClassificationDatabase
 import com.example.data.VaultDatabaseSerializer
 import com.example.model.AppSection
 import com.example.model.ClinicProfile
@@ -204,6 +205,8 @@ class MedGlassViewModel : ViewModel() {
                     date = "2026-12-03",
                     age = "",
                     gender = "",
+                    contact = "",
+                    address = "",
                     weight = "",
                     bp = "",
                     hr = "",
@@ -211,7 +214,8 @@ class MedGlassViewModel : ViewModel() {
                     spo2 = "",
                     chiefComplaint = "",
                     diagnosis = "",
-                    prescription = ""
+                    prescription = "",
+                    labWorks = ""
                 ),
                 statusBannerMessage = "Cleared note pad"
             )
@@ -232,7 +236,10 @@ class MedGlassViewModel : ViewModel() {
                 vitalsSummary = "BP ${form.bp.ifBlank { "--" }} mmHg • HR ${form.hr.ifBlank { "--" }} bpm • Temp ${form.temp.ifBlank { "--" }} $tempSymbol • SpO2 ${form.spo2.ifBlank { "--" }}%",
                 chiefComplaint = form.chiefComplaint.ifBlank { "Routine consultation" },
                 diagnosis = form.diagnosis.ifBlank { "General checkup" },
-                prescriptionSummary = form.prescription.lineSequence().firstOrNull()?.take(48) ?: "Rx logged"
+                prescriptionSummary = form.prescription.lineSequence().firstOrNull()?.take(48) ?: "Rx logged",
+                labWorksSummary = form.labWorks.ifBlank { "Routine panel" },
+                contact = form.contact.trim(),
+                address = form.address.trim()
             )
             state.copy(
                 patientRecords = listOf(newRecord) + state.patientRecords,
@@ -249,16 +256,26 @@ class MedGlassViewModel : ViewModel() {
                 ?.replace("y", "", ignoreCase = true)
                 ?.trim()
                 ?: state.prescriptionForm.age
+            val rawGender = when (val g = parts.getOrNull(1)?.trim().orEmpty()) {
+                "M" -> "Male"
+                "F" -> "Female"
+                "O" -> "Other"
+                "" -> state.prescriptionForm.gender
+                else -> g
+            }
             state.copy(
                 currentSection = AppSection.HOME,
                 prescriptionForm = state.prescriptionForm.copy(
                     patientName = record.patientName,
                     date = record.date,
                     age = rawAge,
-                    gender = parts.getOrNull(1) ?: state.prescriptionForm.gender,
+                    gender = rawGender,
+                    contact = record.contact.ifBlank { state.prescriptionForm.contact },
+                    address = record.address.ifBlank { state.prescriptionForm.address },
                     chiefComplaint = record.chiefComplaint,
                     diagnosis = record.diagnosis,
-                    prescription = record.prescriptionSummary
+                    prescription = record.prescriptionSummary,
+                    labWorks = record.labWorksSummary.ifBlank { state.prescriptionForm.labWorks }
                 ),
                 statusBannerMessage = "Loaded ${record.patientName} onto Home Page"
             )
@@ -274,6 +291,104 @@ class MedGlassViewModel : ViewModel() {
             state.copy(
                 prescriptionForm = state.prescriptionForm.copy(prescription = updatedRx),
                 statusBannerMessage = "Added ${drug.name} to Rx"
+            )
+        }
+    }
+
+    fun appendSymptomSuggestionToPad(symptomPhrase: String) {
+        val clean = symptomPhrase.trim()
+        if (clean.isEmpty()) return
+        _uiState.update { state ->
+            val currentCo = state.prescriptionForm.chiefComplaint.trim().trimEnd('.', ',', ';')
+            val updatedCo = when {
+                currentCo.isEmpty() -> clean
+                currentCo.contains(clean, ignoreCase = true) -> currentCo
+                else -> "$currentCo, $clean"
+            }
+            state.copy(
+                prescriptionForm = state.prescriptionForm.copy(chiefComplaint = updatedCo),
+                statusBannerMessage = "Added '$clean' to Symptoms (C/o)"
+            )
+        }
+    }
+
+    fun appendPrescriptionSuggestionToPad(rxRegimen: String) {
+        val clean = rxRegimen.trim()
+        if (clean.isEmpty()) return
+        _uiState.update { state ->
+            val currentRx = state.prescriptionForm.prescription.trim()
+            if (currentRx.contains(clean, ignoreCase = true)) return@update state
+            val lineNumber = if (currentRx.isEmpty()) 1 else currentRx.lines().filter { it.isNotBlank() }.size + 1
+            val stripped = clean.replace(Regex("^\\d+\\.\\s*"), "")
+            val newLine = "$lineNumber. $stripped"
+            val updatedRx = if (currentRx.isEmpty()) newLine else "$currentRx\n$newLine"
+            state.copy(
+                prescriptionForm = state.prescriptionForm.copy(prescription = updatedRx),
+                statusBannerMessage = "Added suggested medication to Rx"
+            )
+        }
+    }
+
+    fun appendLabWorkSuggestionToPad(labWork: String) {
+        val clean = labWork.trim()
+        if (clean.isEmpty()) return
+        _uiState.update { state ->
+            val currentLabs = state.prescriptionForm.labWorks.trim()
+            if (currentLabs.contains(clean, ignoreCase = true)) return@update state
+            val lineNumber = if (currentLabs.isEmpty()) 1 else currentLabs.lines().filter { it.isNotBlank() }.size + 1
+            val stripped = clean.replace(Regex("^\\d+\\.\\s*"), "")
+            val newLine = "$lineNumber. $stripped"
+            val updatedLabs = if (currentLabs.isEmpty()) newLine else "$currentLabs\n$newLine"
+            state.copy(
+                prescriptionForm = state.prescriptionForm.copy(labWorks = updatedLabs),
+                statusBannerMessage = "Added '$stripped' to Lab Works"
+            )
+        }
+    }
+
+    fun applySmartClinicalBundleToPad(
+        entry: SymptomDiagnosisEntry,
+        suggestedRxLines: List<String>,
+        suggestedLabLines: List<String>
+    ) {
+        _uiState.update { state ->
+            val form = state.prescriptionForm
+            val updatedCo = if (form.chiefComplaint.isBlank()) {
+                entry.symptomCluster
+            } else if (!form.chiefComplaint.contains(entry.symptomCluster.take(18), ignoreCase = true)) {
+                "${form.chiefComplaint.trim().trimEnd('.')}; ${entry.symptomCluster}"
+            } else {
+                form.chiefComplaint
+            }
+
+            val updatedDx = "${entry.diagnosisTitle} (${entry.code})"
+
+            val currentRxLines = form.prescription.lines().map { it.trim() }.filter { it.isNotBlank() }.toMutableList()
+            suggestedRxLines.forEach { rxItem ->
+                val cleanItem = rxItem.replace(Regex("^\\d+\\.\\s*"), "").trim()
+                if (cleanItem.isNotEmpty() && currentRxLines.none { it.contains(cleanItem.take(14), ignoreCase = true) }) {
+                    currentRxLines.add("${currentRxLines.size + 1}. $cleanItem")
+                }
+            }
+            val updatedRx = currentRxLines.joinToString("\n")
+
+            val currentLabLines = form.labWorks.lines().map { it.trim() }.filter { it.isNotBlank() }.toMutableList()
+            suggestedLabLines.forEach { labItem ->
+                val cleanLab = labItem.replace(Regex("^\\d+\\.\\s*"), "").trim()
+                if (cleanLab.isNotEmpty() && currentLabLines.none { it.contains(cleanLab.take(12), ignoreCase = true) }) {
+                    currentLabLines.add("${currentLabLines.size + 1}. $cleanLab")
+                }
+            }
+            val updatedLabs = currentLabLines.joinToString("\n")
+
+            state.copy(
+                prescriptionForm = form.copy(
+                    chiefComplaint = updatedCo,
+                    diagnosis = updatedDx,
+                    prescription = updatedRx,
+                    labWorks = updatedLabs
+                ),
+                statusBannerMessage = "Auto-filled C/o, Dx (${entry.code}), Rx & Labs via Logic Engine"
             )
         }
     }
@@ -827,22 +942,26 @@ private fun defaultPatientRecords(): List<PatientRecord> = listOf(
     PatientRecord(
         id = "PT-1041",
         patientName = "Elena Rostova",
-        ageGender = "34 yrs / F",
+        ageGender = "34 yrs / Female",
         date = "2026-12-03",
         vitalsSummary = "118/76 mmHg • 72 bpm • 99%",
         chiefComplaint = "Dry cough 5d, mild throat irritation",
         diagnosis = "Acute URI (J06.9)",
-        prescriptionSummary = "Azithromycin 500mg OD x3d, Cetirizine 10mg"
+        prescriptionSummary = "Azithromycin 500mg OD x3d, Cetirizine 10mg",
+        contact = "+1 (555) 389-2210",
+        address = "418 Oakridge Ave, Suite 4B"
     ),
     PatientRecord(
         id = "PT-1040",
         patientName = "Marcus Vance",
-        ageGender = "52 yrs / M",
+        ageGender = "52 yrs / Male",
         date = "2026-12-02",
         vitalsSummary = "136/86 mmHg • 78 bpm • 98%",
         chiefComplaint = "Occipital morning headache, dizziness",
         diagnosis = "Essential Hypertension (I10)",
-        prescriptionSummary = "Telmisartan 40mg OD, Amlodipine 5mg HS"
+        prescriptionSummary = "Telmisartan 40mg OD, Amlodipine 5mg HS",
+        contact = "+1 (555) 412-7740",
+        address = "192 Westlake Blvd"
     ),
     PatientRecord(
         id = "PT-1039",
@@ -979,85 +1098,6 @@ private fun defaultDrugDirectory(): List<DrugItem> = listOf(
     )
 )
 
-private fun defaultSymptomsDxDatabase(): List<SymptomDiagnosisEntry> = listOf(
-    SymptomDiagnosisEntry(
-        id = "SDX-301",
-        code = "J06.9",
-        symptomCluster = "Dry hacking cough, pharyngeal scratchiness, low-grade evening fever, nasal congestion",
-        diagnosisTitle = "Acute Upper Respiratory Infection",
-        categorySystem = "Respiratory",
-        clinicalNotesAndProtocol = "Check SpO2 & lung auscultation • Macrolide / Antitussive + Antihistamine"
-    ),
-    SymptomDiagnosisEntry(
-        id = "SDX-302",
-        code = "I10",
-        symptomCluster = "Morning occipital headache, mild postural dizziness, neck tightness, palpitations",
-        diagnosisTitle = "Essential Primary Hypertension",
-        categorySystem = "Cardiovascular",
-        clinicalNotesAndProtocol = "Serial BP monitoring, ECG, renal panel • ARB (Telmisartan) / CCB"
-    ),
-    SymptomDiagnosisEntry(
-        id = "SDX-303",
-        code = "K21.9",
-        symptomCluster = "Post-prandial epigastric burning, acid regurgitation, nocturnal retrosternal discomfort, bloating",
-        diagnosisTitle = "Gastro-Esophageal Reflux Disease (GERD)",
-        categorySystem = "Gastrointestinal",
-        clinicalNotesAndProtocol = "Elevate head of bed, avoid late meals • PPI (Pantoprazole 40mg AC) + Mucosal protectant"
-    ),
-    SymptomDiagnosisEntry(
-        id = "SDX-304",
-        code = "G43.0",
-        symptomCluster = "Unilateral pulsatile headache, photophobia, phonophobia, nausea aggravated by motion",
-        diagnosisTitle = "Migraine Without Aura",
-        categorySystem = "Neurology",
-        clinicalNotesAndProtocol = "Dark room rest, trigger log • Triptan (Rizatriptan 10mg) + Naproxen"
-    ),
-    SymptomDiagnosisEntry(
-        id = "SDX-305",
-        code = "J30.4",
-        symptomCluster = "Paroxysmal sneezing, clear rhinorrhea, nasal pruritus, bilateral watery conjunctiva",
-        diagnosisTitle = "Allergic Rhinitis",
-        categorySystem = "ENT / Allergy",
-        clinicalNotesAndProtocol = "Allergen avoidance • 2nd-gen H1 Antihistamine + Intranasal Corticosteroid"
-    ),
-    SymptomDiagnosisEntry(
-        id = "SDX-306",
-        code = "M54.5",
-        symptomCluster = "Paraspinal lumbar stiffness, restricted flexion after mechanical lifting, localized tenderness",
-        diagnosisTitle = "Acute Lumbar Myofascial Strain",
-        categorySystem = "Musculoskeletal",
-        clinicalNotesAndProtocol = "Neurological red-flag check • NSAID (Aceclofenac) + Muscle Relaxant + Warm compress"
-    ),
-    SymptomDiagnosisEntry(
-        id = "SDX-307",
-        code = "E11.9",
-        symptomCluster = "Polyuria, polydipsia, unexplained fatigue, distal plantar tingling numbness",
-        diagnosisTitle = "Type 2 Diabetes Mellitus",
-        categorySystem = "Endocrine",
-        clinicalNotesAndProtocol = "HbA1c, Fasting & PP glucose, foot exam • Metformin SR + Methylcobalamin"
-    ),
-    SymptomDiagnosisEntry(
-        id = "SDX-308",
-        code = "N39.0",
-        symptomCluster = "Dysuria, increased urinary frequency, suprapubic urgency, cloudy urine",
-        diagnosisTitle = "Acute Uncomplicated Cystitis / UTI",
-        categorySystem = "Urology",
-        clinicalNotesAndProtocol = "Urine R/M & Culture, oral hydration • Nitrofurantoin / Fosfomycin + Alkalizer"
-    ),
-    SymptomDiagnosisEntry(
-        id = "SDX-309",
-        code = "J20.9",
-        symptomCluster = "Productive mucopurulent cough >5 days, rhonchi on auscultation, chest soreness",
-        diagnosisTitle = "Acute Tracheobronchitis",
-        categorySystem = "Respiratory",
-        clinicalNotesAndProtocol = "Chest X-ray if febrile >38.5°C • Bronchodilator + Mucolytic + Antibiotic if bacterial"
-    ),
-    SymptomDiagnosisEntry(
-        id = "SDX-310",
-        code = "H60.9",
-        symptomCluster = "Tragal tenderness, ear canal pruritus, muffled hearing, scant serous discharge",
-        diagnosisTitle = "Acute Diffuse Otitis Externa",
-        categorySystem = "ENT / Allergy",
-        clinicalNotesAndProtocol = "Keep ear dry, avoid cotton swabs • Topical Fluoroquinolone + Steroid Otic Drops"
-    )
-)
+private fun defaultSymptomsDxDatabase(): List<SymptomDiagnosisEntry> =
+    Icd10ClassificationDatabase.allEntries()
+

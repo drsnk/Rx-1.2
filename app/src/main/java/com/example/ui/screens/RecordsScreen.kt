@@ -51,11 +51,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.model.DatabaseExportFormat
-import com.example.model.DatabaseScope
 import com.example.model.MenuDockSide
 import com.example.model.PatientRecord
-import com.example.ui.components.DatabaseHeaderQuickActions
 import com.example.ui.components.ObsidianBlockContainer
 import com.example.ui.components.rememberResponsiveMenuPadding
 import com.example.ui.theme.JetBrainsMonoFamily
@@ -77,9 +74,6 @@ fun RecordsScreen(
     editingRecord: PatientRecord?,
     onDismissDialog: () -> Unit,
     onSaveRecord: (String?, String, String, String, String, String, String) -> Unit,
-    onImportDatabaseFile: (DatabaseScope) -> Unit = {},
-    onExportDatabaseFile: (DatabaseScope, DatabaseExportFormat) -> Unit = { _, _ -> },
-    onOpenRawDatabaseEditor: (DatabaseScope) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val obsidian = LocalObsidianTheme.current
@@ -104,7 +98,7 @@ fun RecordsScreen(
             .padding(start = startPad, end = endPad, top = 10.dp, bottom = 14.dp)
             .testTag("patient_records_screen")
     ) {
-        // Framed Obsidian Page Header Title "Patient Records" + Quick Import/Export
+        // Framed Obsidian Page Header Title "Patient Records"
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -119,18 +113,17 @@ fun RecordsScreen(
                     text = stringResource(R.string.title_patient_records),
                     fontFamily = SpaceGroteskFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 18.sp,
+                    fontSize = 20.sp,
                     color = obsidian.inkPrimary,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
                 )
             }
 
-            DatabaseHeaderQuickActions(
-                scope = DatabaseScope.PATIENT_RECORDS,
-                countText = "${filteredRecords.size} notes",
-                onImportFileClicked = onImportDatabaseFile,
-                onExportFileClicked = onExportDatabaseFile,
-                onOpenRawEditorClicked = onOpenRawDatabaseEditor
+            Text(
+                text = "${filteredRecords.size} notes",
+                fontFamily = JetBrainsMonoFamily,
+                fontSize = 11.sp,
+                color = obsidian.accentColor
             )
         }
 

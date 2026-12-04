@@ -27,7 +27,7 @@ data class ParsedDatabasePayload(
 
 object VaultDatabaseSerializer {
 
-    private const val LOCAL_VAULT_FILENAME = "medglass_active_client_vault.json"
+    private const val LOCAL_VAULT_FILENAME = "medglass_active_client_vault_v2.json"
 
     fun exportDatabase(
         scope: DatabaseScope,
@@ -307,7 +307,10 @@ object VaultDatabaseSerializer {
                         chiefComplaint = cols.getOrNull(5)?.trim().takeUnless { it.isNullOrEmpty() } ?: "Imported consultation",
                         diagnosis = cols.getOrNull(6)?.trim().takeUnless { it.isNullOrEmpty() } ?: "General review",
                         prescriptionSummary = cols.getOrNull(7)?.trim().takeUnless { it.isNullOrEmpty() }
-                            ?: cols.getOrNull(5)?.trim().orEmpty()
+                            ?: cols.getOrNull(5)?.trim().orEmpty(),
+                        labWorksSummary = cols.getOrNull(8)?.trim().takeUnless { it.isNullOrEmpty() } ?: "CBC, CRP",
+                        contact = cols.getOrNull(9)?.trim().orEmpty(),
+                        address = cols.getOrNull(10)?.trim().orEmpty()
                     )
                 }
                 ParsedDatabasePayload(
@@ -385,6 +388,9 @@ object VaultDatabaseSerializer {
                     put("chiefComplaint", rec.chiefComplaint)
                     put("diagnosis", rec.diagnosis)
                     put("prescriptionSummary", rec.prescriptionSummary)
+                    put("labWorksSummary", rec.labWorksSummary)
+                    put("contact", rec.contact)
+                    put("address", rec.address)
                 }
             )
         }
@@ -405,7 +411,10 @@ object VaultDatabaseSerializer {
                     vitalsSummary = obj.optString("vitalsSummary").ifBlank { "Stable" },
                     chiefComplaint = obj.optString("chiefComplaint").ifBlank { "Routine consultation" },
                     diagnosis = obj.optString("diagnosis").ifBlank { "General checkup" },
-                    prescriptionSummary = obj.optString("prescriptionSummary").ifBlank { "Observed" }
+                    prescriptionSummary = obj.optString("prescriptionSummary").ifBlank { "Observed" },
+                    labWorksSummary = obj.optString("labWorksSummary").ifBlank { "CBC, Routine Panel" },
+                    contact = obj.optString("contact"),
+                    address = obj.optString("address")
                 )
             )
         }
@@ -484,7 +493,7 @@ object VaultDatabaseSerializer {
 
     private fun exportRecordsCsv(records: List<PatientRecord>): String {
         val sb = StringBuilder()
-        sb.appendLine("id,patientName,ageGender,date,vitalsSummary,chiefComplaint,diagnosis,prescriptionSummary")
+        sb.appendLine("id,patientName,ageGender,date,vitalsSummary,chiefComplaint,diagnosis,prescriptionSummary,labWorksSummary,contact,address")
         records.forEach { r ->
             sb.appendLine(
                 listOf(
@@ -495,7 +504,10 @@ object VaultDatabaseSerializer {
                     r.vitalsSummary,
                     r.chiefComplaint,
                     r.diagnosis,
-                    r.prescriptionSummary
+                    r.prescriptionSummary,
+                    r.labWorksSummary,
+                    r.contact,
+                    r.address
                 ).joinToString(",") { escapeCsvField(it) }
             )
         }

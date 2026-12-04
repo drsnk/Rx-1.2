@@ -499,44 +499,78 @@ fun ClientDatabaseManagerCard(
 
             HorizontalDivider(thickness = 1.dp, color = obsidian.borderColor)
 
-            // Client Blank Database / Restore Default Sample Data Row
-            Row(
+            // Step 3: Client Vault Preset (Start Blank vs Restore Default Clinical Catalog)
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = "Client Vault Preset:",
-                    fontFamily = JetBrainsMonoFamily,
-                    fontSize = 11.sp,
-                    color = obsidian.inkSecondary
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "3. Client Vault Presets",
+                        fontFamily = PlusJakartaSansFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
+                        color = obsidian.inkPrimary
+                    )
+                    Text(
+                        text = "Target: ${selectedScope.shortLabel}",
+                        fontFamily = JetBrainsMonoFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp,
+                        color = obsidian.accentColor
+                    )
+                }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Surface(
                         onClick = { onClearDatabaseScope(selectedScope) },
                         shape = RoundedCornerShape(6.dp),
-                        color = obsidian.pageBackground,
+                        color = obsidian.elevatedSurface,
                         border = BorderStroke(1.dp, obsidian.borderColor),
-                        modifier = Modifier.testTag("settings_clear_blank_db_button")
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("settings_clear_blank_db_button")
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.DeleteOutline,
-                                contentDescription = null,
-                                tint = obsidian.inkSecondary,
-                                modifier = Modifier.size(14.dp)
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.DeleteOutline,
+                                    contentDescription = null,
+                                    tint = obsidian.inkSecondary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = "Start Blank",
+                                    fontFamily = SpaceGroteskFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    color = obsidian.inkPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                             Text(
-                                text = "Start Blank (${selectedScope.shortLabel})",
-                                fontFamily = JetBrainsMonoFamily,
-                                fontWeight = FontWeight.SemiBold,
+                                text = "Clear ${selectedScope.shortLabel} for a fresh client database",
+                                fontFamily = PlusJakartaSansFamily,
                                 fontSize = 10.sp,
-                                color = obsidian.inkPrimary
+                                color = obsidian.inkSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -544,27 +578,45 @@ fun ClientDatabaseManagerCard(
                     Surface(
                         onClick = { onRestoreDefaultsScope(selectedScope) },
                         shape = RoundedCornerShape(6.dp),
-                        color = obsidian.pageBackground,
-                        border = BorderStroke(1.dp, obsidian.borderColor),
-                        modifier = Modifier.testTag("settings_restore_default_db_button")
+                        color = obsidian.elevatedSurface,
+                        border = BorderStroke(1.dp, obsidian.accentColor.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("settings_restore_default_db_button")
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Restore,
-                                contentDescription = null,
-                                tint = obsidian.accentColor,
-                                modifier = Modifier.size(14.dp)
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Restore,
+                                    contentDescription = null,
+                                    tint = obsidian.accentColor,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = "Restore Default",
+                                    fontFamily = SpaceGroteskFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    color = obsidian.accentColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                             Text(
-                                text = "Restore Sample",
-                                fontFamily = JetBrainsMonoFamily,
-                                fontWeight = FontWeight.SemiBold,
+                                text = "Reload built-in ${selectedScope.shortLabel} catalog",
+                                fontFamily = PlusJakartaSansFamily,
                                 fontSize = 10.sp,
-                                color = obsidian.inkPrimary
+                                color = obsidian.inkSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }

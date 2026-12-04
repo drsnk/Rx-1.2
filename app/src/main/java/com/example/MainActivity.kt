@@ -259,7 +259,11 @@ fun MedGlassApp(
                         onSaveToRecords = viewModel::saveCurrentPrescriptionToRecords,
                         onLoadRecordToPad = viewModel::loadRecordOntoPad,
                         onQuickAddDrug = viewModel::appendDrugToPrescription,
-                        onApplySymptomDx = viewModel::applySymptomOrDiagnosisToPad
+                        onApplySymptomDx = viewModel::applySymptomOrDiagnosisToPad,
+                        onAppendSymptomSuggestion = viewModel::appendSymptomSuggestionToPad,
+                        onAppendPrescriptionSuggestion = viewModel::appendPrescriptionSuggestionToPad,
+                        onAppendLabWorkSuggestion = viewModel::appendLabWorkSuggestionToPad,
+                        onApplySmartClinicalBundle = viewModel::applySmartClinicalBundleToPad
                     )
                 }
 
@@ -276,12 +280,7 @@ fun MedGlassApp(
                         isDialogOpen = uiState.isAddingOrEditingRecord,
                         editingRecord = uiState.editingRecord,
                         onDismissDialog = viewModel::closeRecordDialog,
-                        onSaveRecord = viewModel::savePatientRecord,
-                        onImportDatabaseFile = launchImportFile,
-                        onExportDatabaseFile = launchExportFile,
-                        onOpenRawDatabaseEditor = { scope ->
-                            viewModel.openRawDatabaseModal(scope, DatabaseExportFormat.CSV)
-                        }
+                        onSaveRecord = viewModel::savePatientRecord
                     )
                 }
 
@@ -298,12 +297,7 @@ fun MedGlassApp(
                         isDialogOpen = uiState.isAddingOrEditingDrug,
                         editingDrug = uiState.editingDrug,
                         onDismissDialog = viewModel::closeDrugDialog,
-                        onSaveDrug = viewModel::saveDrugItem,
-                        onImportDatabaseFile = launchImportFile,
-                        onExportDatabaseFile = launchExportFile,
-                        onOpenRawDatabaseEditor = { scope ->
-                            viewModel.openRawDatabaseModal(scope, DatabaseExportFormat.CSV)
-                        }
+                        onSaveDrug = viewModel::saveDrugItem
                     )
                 }
 
@@ -322,12 +316,7 @@ fun MedGlassApp(
                         isDialogOpen = uiState.isAddingOrEditingSymptomDx,
                         editingEntry = uiState.editingSymptomDx,
                         onDismissDialog = viewModel::closeSymptomDxDialog,
-                        onSaveEntry = viewModel::saveSymptomDxEntry,
-                        onImportDatabaseFile = launchImportFile,
-                        onExportDatabaseFile = launchExportFile,
-                        onOpenRawDatabaseEditor = { scope ->
-                            viewModel.openRawDatabaseModal(scope, DatabaseExportFormat.CSV)
-                        }
+                        onSaveEntry = viewModel::saveSymptomDxEntry
                     )
                 }
 
@@ -370,6 +359,14 @@ fun MedGlassApp(
             val horizontalBias = if (uiState.menuBarPosition.dockSide == MenuDockSide.LEFT) -1f else 1f
             val verticalBias = uiState.menuBarPosition.verticalBias
 
+            val activeSectionDatabaseScope = when (uiState.currentSection) {
+                AppSection.RECORDS -> DatabaseScope.PATIENT_RECORDS
+                AppSection.DRUGS -> DatabaseScope.DRUG_DIRECTORY
+                AppSection.SYMPTOMS_DX -> DatabaseScope.SYMPTOMS_DX
+                AppSection.SETTINGS -> uiState.selectedDatabaseScope
+                AppSection.HOME -> DatabaseScope.ALL_VAULT
+            }
+
             MovableSwipeableVerticalMenuBar(
                 currentSection = uiState.currentSection,
                 menuPosition = uiState.menuBarPosition,
@@ -408,6 +405,12 @@ fun MedGlassApp(
                         AppSection.SYMPTOMS_DX -> viewModel.toggleSymptomsDxSearch()
                         else -> {}
                     }
+                },
+                onImportClicked = {
+                    launchImportFile(activeSectionDatabaseScope)
+                },
+                onExportClicked = {
+                    launchExportFile(activeSectionDatabaseScope, DatabaseExportFormat.JSON)
                 },
                 modifier = Modifier
                     .align(BiasAlignment(horizontalBias, verticalBias))

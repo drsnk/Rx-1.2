@@ -85,6 +85,8 @@ data class PrescriptionFormState(
     val date: String = "2026-12-03",
     val age: String = "34",
     val gender: String = "Female",
+    val contact: String = "+1 (555) 389-2210",
+    val address: String = "418 Oakridge Ave, Suite 4B",
     val weight: String = "61",
     val bp: String = "118/76",
     val hr: String = "72",
@@ -93,6 +95,7 @@ data class PrescriptionFormState(
     val chiefComplaint: String = "Persistent dry cough for 5 days, mild evening fatigue, seasonal throat irritation.",
     val diagnosis: String = "Acute Upper Respiratory Tract Sub-Inflammation (J06.9)",
     val prescription: String = "1. Tab. Azithromycin 500mg — 1 tab OD x 3 days\n2. Syp. Levodropropizine 10ml — TDS x 5 days\n3. Tab. Cetirizine 10mg — 1 tab HS x 5 days\n4. Steam inhalation twice daily",
+    val labWorks: String = "1. CBC with Differential & ESR\n2. Quantitative CRP\n3. Chest X-Ray PA View (if cough persists >7 days)",
     val digitalSealCode: String = "REG-MD-40928 • VERIFIED"
 )
 
@@ -104,7 +107,10 @@ data class PatientRecord(
     val vitalsSummary: String,
     val chiefComplaint: String,
     val diagnosis: String,
-    val prescriptionSummary: String
+    val prescriptionSummary: String,
+    val labWorksSummary: String = "CBC, CRP",
+    val contact: String = "",
+    val address: String = ""
 )
 
 data class DrugItem(

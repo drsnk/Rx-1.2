@@ -144,23 +144,6 @@ fun SettingsScreen(
             )
         }
 
-        // CARD 0: CLIENT DATABASE IMPORT & EXPORT VAULT MANAGER
-        ClientDatabaseManagerCard(
-            selectedScope = selectedDatabaseScope,
-            selectedImportMode = selectedImportMode,
-            recordsCount = recordsCount,
-            drugsCount = drugsCount,
-            symptomsDxCount = symptomsDxCount,
-            onSelectScope = onSelectDatabaseScope,
-            onSelectImportMode = onSelectImportMode,
-            onImportFromFile = onImportDatabaseFromFile,
-            onExportToFile = onExportDatabaseToFile,
-            onShareDatabase = onShareDatabase,
-            onOpenRawDatabaseModal = onOpenRawDatabaseModal,
-            onClearDatabaseScope = onClearDatabaseScope,
-            onRestoreDefaultsScope = onRestoreDefaultsScope
-        )
-
         // CARD 1: CLINICAL VITALS & TEMPERATURE UNIT SELECTOR
         ObsidianBlockContainer(
             modifier = Modifier.fillMaxWidth(),
@@ -893,6 +876,23 @@ fun SettingsScreen(
                 }
             }
         }
+
+        // CARD 6 (END OF SETTINGS PAGE): CLIENT DATABASE IMPORT & EXPORT VAULT MANAGER
+        ClientDatabaseManagerCard(
+            selectedScope = selectedDatabaseScope,
+            selectedImportMode = selectedImportMode,
+            recordsCount = recordsCount,
+            drugsCount = drugsCount,
+            symptomsDxCount = symptomsDxCount,
+            onSelectScope = onSelectDatabaseScope,
+            onSelectImportMode = onSelectImportMode,
+            onImportFromFile = onImportDatabaseFromFile,
+            onExportToFile = onExportDatabaseToFile,
+            onShareDatabase = onShareDatabase,
+            onOpenRawDatabaseModal = onOpenRawDatabaseModal,
+            onClearDatabaseScope = onClearDatabaseScope,
+            onRestoreDefaultsScope = onRestoreDefaultsScope
+        )
     }
 }
 

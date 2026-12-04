@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Search
@@ -55,6 +56,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.ClinicalSuggestionEngine
 import com.example.model.ClinicProfile
 import com.example.model.DrugItem
 import com.example.model.MenuDockSide
@@ -89,11 +91,24 @@ fun HomeScreen(
     onLoadRecordToPad: (PatientRecord) -> Unit,
     onQuickAddDrug: (DrugItem) -> Unit,
     onApplySymptomDx: (SymptomDiagnosisEntry, Boolean, Boolean) -> Unit,
+    onAppendSymptomSuggestion: (String) -> Unit = {},
+    onAppendPrescriptionSuggestion: (String) -> Unit = {},
+    onAppendLabWorkSuggestion: (String) -> Unit = {},
+    onApplySmartClinicalBundle: (SymptomDiagnosisEntry, List<String>, List<String>) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val obsidian = LocalObsidianTheme.current
     val scrollState = rememberScrollState()
     val (startPad, endPad) = rememberResponsiveMenuPadding(dockSide)
+
+    val suggestionReport = remember(formState, temperatureUnit, quickSymptomsDx, quickDrugs) {
+        ClinicalSuggestionEngine.evaluate(
+            form = formState,
+            temperatureUnit = temperatureUnit,
+            symptomsDxDatabase = quickSymptomsDx,
+            drugDirectory = quickDrugs
+        )
+    }
 
     Column(
         modifier = modifier
@@ -167,7 +182,17 @@ fun HomeScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                // Row 2: Date & Gender (2 spacious columns)
+                // Row 2: Gender field with 3 selection buttons (Male, Female, Other) to input selection into the field
+                GenderSelectionVitalsField(
+                    label = stringResource(R.string.label_gender),
+                    value = formState.gender,
+                    onSelectGender = { selectedGender ->
+                        onUpdateForm { it.copy(gender = selectedGender) }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                // Row 3: Date & Contact (Phone / Email)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -180,20 +205,31 @@ fun HomeScreen(
                         permanentUnit = null,
                         onValueChange = { value -> onUpdateForm { it.copy(date = value) } },
                         testTag = "input_date",
-                        modifier = Modifier.weight(1.05f)
+                        modifier = Modifier.weight(0.92f)
                     )
                     InlineVitalsField(
-                        label = stringResource(R.string.label_gender),
-                        value = formState.gender,
-                        placeholder = "Female / Male",
+                        label = stringResource(R.string.label_contact),
+                        value = formState.contact,
+                        placeholder = "Phone / Contact",
                         permanentUnit = null,
-                        onValueChange = { value -> onUpdateForm { it.copy(gender = value) } },
-                        testTag = "input_gender",
-                        modifier = Modifier.weight(0.95f)
+                        onValueChange = { value -> onUpdateForm { it.copy(contact = value) } },
+                        testTag = "input_contact",
+                        modifier = Modifier.weight(1.08f)
                     )
                 }
 
-                // Row 3: Age (permanent "yrs") & Weight (permanent "kg")
+                // Row 4: Full-width Patient Address
+                InlineVitalsField(
+                    label = stringResource(R.string.label_address),
+                    value = formState.address,
+                    placeholder = "Enter patient residential address",
+                    permanentUnit = null,
+                    onValueChange = { value -> onUpdateForm { it.copy(address = value) } },
+                    testTag = "input_address",
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                // Row 5: Age (permanent "yrs") & Weight (permanent "kg")
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -310,6 +346,90 @@ fun HomeScreen(
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                // CLINICAL LOGIC ENGINE HEADER BAR (Vitals signals + 1-Tap Smart Auto-Fill for C/o, Dx, Rx & Labs)
+                val topMatch = suggestionReport.diagnosisSuggestions.firstOrNull()
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = obsidian.pageBackground,
+                    border = BorderStroke(1.dp, obsidian.accentColor.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("clinical_logic_engine_bar")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = obsidian.accentColor,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "LOGIC ENGINE • CLINICAL SUGGESTIONS",
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp,
+                                    color = obsidian.accentColor
+                                )
+                            }
+
+                            if (topMatch != null) {
+                                Surface(
+                                    onClick = {
+                                        onApplySmartClinicalBundle(
+                                            topMatch.entry,
+                                            topMatch.extractedRxRegimens,
+                                            suggestionReport.labWorkSuggestions.take(3)
+                                        )
+                                    },
+                                    shape = RoundedCornerShape(4.dp),
+                                    color = obsidian.accentColor,
+                                    modifier = Modifier.testTag("logic_engine_autofill_all_button")
+                                ) {
+                                    Text(
+                                        text = "Auto-Fill (${topMatch.entry.code})",
+                                        fontFamily = JetBrainsMonoFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 10.sp,
+                                        color = obsidian.onAccentColor,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (suggestionReport.vitalAlerts.isNotEmpty()) {
+                            Text(
+                                text = "Vitals Signals: ${suggestionReport.vitalAlerts.joinToString(" • ")}",
+                                fontFamily = JetBrainsMonoFamily,
+                                fontSize = 10.sp,
+                                color = obsidian.inkPrimary
+                            )
+                        } else if (topMatch != null) {
+                            Text(
+                                text = "Top Protocol Match: ${topMatch.entry.diagnosisTitle} (${topMatch.entry.code}) • ${topMatch.matchReason}",
+                                fontFamily = PlusJakartaSansFamily,
+                                fontSize = 11.sp,
+                                color = obsidian.inkSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
                 // C/o: Chief Complaints Section
                 ClinicalSectionField(
                     badgeText = stringResource(R.string.label_co),
@@ -321,12 +441,47 @@ fun HomeScreen(
                     onValueChange = { value -> onUpdateForm { it.copy(chiefComplaint = value) } }
                 )
 
+                // Logic Engine Suggested Symptoms (C/o)
+                if (suggestionReport.symptomSuggestions.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            text = "Suggested Correlated Symptoms (+C/o):",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = obsidian.inkSecondary
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            suggestionReport.symptomSuggestions.take(5).forEach { symptom ->
+                                AssistChip(
+                                    onClick = { onAppendSymptomSuggestion(symptom) },
+                                    shape = RoundedCornerShape(6.dp),
+                                    label = {
+                                        Text(
+                                            text = "+ ${symptom.take(30)}",
+                                            fontSize = 10.sp,
+                                            fontFamily = JetBrainsMonoFamily,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    },
+                                    colors = AssistChipDefaults.assistChipColors(
+                                        containerColor = obsidian.elevatedSurface,
+                                        labelColor = obsidian.inkPrimary
+                                    ),
+                                    border = BorderStroke(1.dp, obsidian.borderColor)
+                                )
+                            }
+                        }
+                    }
+                }
+
                 HorizontalDivider(
                     thickness = 1.dp,
                     color = obsidian.borderColor
                 )
 
-                // Dx: Diagnosis Section + Quick Insert from Symptoms & Diagnosis DB
+                // Dx: Diagnosis Section + Logic Engine Scored Differential Diagnoses
                 ClinicalSectionField(
                     badgeText = stringResource(R.string.label_dx),
                     subtitle = "Provisional / Final Diagnosis",
@@ -337,10 +492,10 @@ fun HomeScreen(
                     onValueChange = { value -> onUpdateForm { it.copy(diagnosis = value) } }
                 )
 
-                // Quick-Insert Symptoms & Diagnosis Protocol Chips (Obsidian Tag style #Code)
+                // Logic Engine Scored Differential Diagnoses Chips
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
-                        text = "Linked Symptoms & Diagnosis Tags:",
+                        text = "Logic Engine Suggested Diagnoses (#ICD-10):",
                         style = MaterialTheme.typography.labelSmall,
                         color = obsidian.inkSecondary
                     )
@@ -348,13 +503,14 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        quickSymptomsDx.take(3).forEach { entry ->
+                        suggestionReport.diagnosisSuggestions.take(4).forEach { scored ->
+                            val entry = scored.entry
                             AssistChip(
-                                onClick = { onApplySymptomDx(entry, true, true) },
+                                onClick = { onApplySymptomDx(entry, false, true) },
                                 shape = RoundedCornerShape(6.dp),
                                 label = {
                                     Text(
-                                        text = "#${entry.code} ${entry.diagnosisTitle.take(18)}",
+                                        text = "#${entry.code} ${entry.diagnosisTitle.take(22)}",
                                         fontSize = 10.sp,
                                         fontFamily = JetBrainsMonoFamily,
                                         fontWeight = FontWeight.Medium
@@ -380,16 +536,16 @@ fun HomeScreen(
                     badgeText = stringResource(R.string.label_rx),
                     subtitle = "Medications, Dosage & Regimen",
                     value = formState.prescription,
-                    placeholder = "Tap wikilink drugs below or type prescription regimen...",
+                    placeholder = "Tap suggested Rx below or type prescription regimen...",
                     minLines = 5,
                     testTag = "input_prescription",
                     onValueChange = { value -> onUpdateForm { it.copy(prescription = value) } }
                 )
 
-                // Quick-Insert Drug Directory Chips (Obsidian Wikilink style [[Drug]])
+                // Logic Engine Suggested Prescriptions (Formulary Wikilinks + Matched Protocol Regimens)
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = "Quick Insert Formulary Links:",
+                        text = "Suggested Prescriptions & Formulary Links (+Rx):",
                         style = MaterialTheme.typography.labelSmall,
                         color = obsidian.inkSecondary
                     )
@@ -397,14 +553,20 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        quickDrugs.take(4).forEach { drug ->
+                        suggestionReport.prescriptionSuggestions.take(5).forEach { rxSug ->
                             AssistChip(
-                                onClick = { onQuickAddDrug(drug) },
+                                onClick = {
+                                    if (rxSug.linkedDrug != null) {
+                                        onQuickAddDrug(rxSug.linkedDrug)
+                                    } else {
+                                        onAppendPrescriptionSuggestion(rxSug.fullRegimenLine)
+                                    }
+                                },
                                 shape = RoundedCornerShape(6.dp),
                                 label = {
                                     Text(
-                                        text = "[[${drug.name}]]",
-                                        fontSize = 11.sp,
+                                        text = rxSug.displayChipLabel,
+                                        fontSize = 10.sp,
                                         fontFamily = JetBrainsMonoFamily,
                                         fontWeight = FontWeight.Medium
                                     )
@@ -415,6 +577,57 @@ fun HomeScreen(
                                 ),
                                 border = BorderStroke(1.dp, obsidian.borderColor)
                             )
+                        }
+                    }
+                }
+
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = obsidian.borderColor
+                )
+
+                // Labs: Lab Works & Diagnostic Investigations Section (Below Rx)
+                ClinicalSectionField(
+                    badgeText = stringResource(R.string.label_labs),
+                    subtitle = "Lab Works, Imaging & Diagnostic Panel",
+                    value = formState.labWorks,
+                    placeholder = "Tap suggested lab works below or type diagnostic orders...",
+                    minLines = 3,
+                    testTag = "input_lab_works",
+                    onValueChange = { value -> onUpdateForm { it.copy(labWorks = value) } }
+                )
+
+                // Logic Engine Suggested Lab Works Chips
+                if (suggestionReport.labWorkSuggestions.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Suggested Lab Works & Investigations (+Labs):",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = obsidian.inkSecondary
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            suggestionReport.labWorkSuggestions.take(5).forEach { labItem ->
+                                AssistChip(
+                                    onClick = { onAppendLabWorkSuggestion(labItem) },
+                                    shape = RoundedCornerShape(6.dp),
+                                    label = {
+                                        Text(
+                                            text = "+Lab: ${labItem.take(30)}",
+                                            fontSize = 10.sp,
+                                            fontFamily = JetBrainsMonoFamily,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    },
+                                    colors = AssistChipDefaults.assistChipColors(
+                                        containerColor = obsidian.accentSoftBg,
+                                        labelColor = obsidian.accentColor
+                                    ),
+                                    border = BorderStroke(1.dp, obsidian.accentColor.copy(alpha = 0.4f))
+                                )
+                            }
                         }
                     }
                 }
@@ -656,6 +869,104 @@ private fun InlineVitalsField(
     }
 }
 
+/**
+ * Gender Field in Patient Details with 3 interactive buttons (Male, Female, Other)
+ * that input the selection directly into the Gender field.
+ */
+@Composable
+private fun GenderSelectionVitalsField(
+    label: String,
+    value: String,
+    onSelectGender: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val obsidian = LocalObsidianTheme.current
+    val genderOptions = listOf("Male", "Female", "Other")
+
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(obsidian.pageBackground)
+            .border(1.dp, obsidian.borderColor, RoundedCornerShape(6.dp))
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.weight(1f)
+        ) {
+            Text(
+                text = label,
+                fontFamily = JetBrainsMonoFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.sp,
+                color = obsidian.inkSecondary,
+                softWrap = false
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            BasicTextField(
+                value = value,
+                onValueChange = onSelectGender,
+                singleLine = true,
+                textStyle = TextStyle(
+                    fontFamily = PlusJakartaSansFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp,
+                    color = obsidian.inkPrimary
+                ),
+                cursorBrush = SolidColor(obsidian.accentColor),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("input_gender"),
+                decorationBox = { innerTextField ->
+                    Box(contentAlignment = Alignment.CenterStart) {
+                        if (value.isEmpty()) {
+                            Text(
+                                text = "Select",
+                                fontSize = 12.sp,
+                                color = obsidian.inkSecondary.copy(alpha = 0.45f)
+                            )
+                        }
+                        innerTextField()
+                    }
+                }
+            )
+        }
+
+        Spacer(modifier = Modifier.width(6.dp))
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            genderOptions.forEach { option ->
+                val isSelected = value.equals(option, ignoreCase = true)
+                Surface(
+                    onClick = { onSelectGender(option) },
+                    shape = RoundedCornerShape(5.dp),
+                    color = if (isSelected) obsidian.accentColor else obsidian.elevatedSurface,
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (isSelected) obsidian.accentColor else obsidian.borderColor
+                    ),
+                    modifier = Modifier.testTag("gender_button_${option.lowercase()}")
+                ) {
+                    Text(
+                        text = option,
+                        fontFamily = JetBrainsMonoFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        color = if (isSelected) obsidian.onAccentColor else obsidian.inkPrimary,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun ClinicalSectionField(
     badgeText: String,
@@ -766,10 +1077,13 @@ private fun CombinedAllDataSearchPanel(
                 it.id.contains(trimmed, ignoreCase = true) ||
                 it.ageGender.contains(trimmed, ignoreCase = true) ||
                 it.date.contains(trimmed, ignoreCase = true) ||
+                it.contact.contains(trimmed, ignoreCase = true) ||
+                it.address.contains(trimmed, ignoreCase = true) ||
                 it.vitalsSummary.contains(trimmed, ignoreCase = true) ||
                 it.chiefComplaint.contains(trimmed, ignoreCase = true) ||
                 it.diagnosis.contains(trimmed, ignoreCase = true) ||
-                it.prescriptionSummary.contains(trimmed, ignoreCase = true)
+                it.prescriptionSummary.contains(trimmed, ignoreCase = true) ||
+                it.labWorksSummary.contains(trimmed, ignoreCase = true)
         }
     }
 
@@ -785,7 +1099,7 @@ private fun CombinedAllDataSearchPanel(
     }
 
     val matchedSymptomsDx = remember(allSymptomsDx, trimmed) {
-        if (trimmed.isEmpty()) allSymptomsDx.take(3)
+        if (trimmed.isEmpty()) allSymptomsDx.take(4)
         else allSymptomsDx.filter {
             it.code.contains(trimmed, ignoreCase = true) ||
                 it.id.contains(trimmed, ignoreCase = true) ||
@@ -793,7 +1107,13 @@ private fun CombinedAllDataSearchPanel(
                 it.diagnosisTitle.contains(trimmed, ignoreCase = true) ||
                 it.categorySystem.contains(trimmed, ignoreCase = true) ||
                 it.clinicalNotesAndProtocol.contains(trimmed, ignoreCase = true)
-        }
+        }.sortedWith(
+            compareByDescending<SymptomDiagnosisEntry> {
+                it.code.startsWith(trimmed, ignoreCase = true)
+            }.thenByDescending {
+                it.diagnosisTitle.contains(trimmed, ignoreCase = true)
+            }
+        ).take(25)
     }
 
     val totalMatches = matchedRecords.size + matchedDrugs.size + matchedSymptomsDx.size
