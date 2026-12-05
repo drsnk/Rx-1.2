@@ -8,12 +8,16 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import com.example.model.ObsidianBaseTheme
+import com.example.model.BuiltInThemePlugins
 import com.example.model.ObsidianThemeConfig
+import com.example.model.ThemePlugin
+import com.example.model.ThemeSurfaceStyle
 
 @Immutable
 data class ObsidianPageTokens(
     val isDark: Boolean,
+    val activePlugin: ThemePlugin,
+    val surfaceStyle: ThemeSurfaceStyle,
     val config: ObsidianThemeConfig,
     val pageBackground: Color,
     val vaultBackground: Color,
@@ -32,6 +36,8 @@ data class ObsidianPageTokens(
 val LocalObsidianTheme = staticCompositionLocalOf {
     ObsidianPageTokens(
         isDark = true,
+        activePlugin = BuiltInThemePlugins.DARK,
+        surfaceStyle = ThemeSurfaceStyle.FLAT,
         config = ObsidianThemeConfig(),
         pageBackground = ObsidianDarkPageBg,
         vaultBackground = ObsidianDarkVaultBg,
@@ -54,169 +60,91 @@ fun MedGlassTheme(
     obsidianConfig: ObsidianThemeConfig = ObsidianThemeConfig(),
     content: @Composable () -> Unit
 ) {
-    val effectiveBaseTheme = when (obsidianConfig.baseTheme) {
-        ObsidianBaseTheme.SOURCE_TEMPLATE -> ObsidianBaseTheme.SOURCE_TEMPLATE
-        ObsidianBaseTheme.SEPIA -> ObsidianBaseTheme.SEPIA
-        ObsidianBaseTheme.DARK, ObsidianBaseTheme.LIGHT -> {
-            if (darkTheme) ObsidianBaseTheme.DARK else ObsidianBaseTheme.LIGHT
-        }
+    val activePlugin = obsidianConfig.resolveActivePlugin()
+    val isDarkPalette = activePlugin.isDark
+
+    val preset = obsidianConfig.accentPreset
+    val accent = if (obsidianConfig.useCustomAccentOverride) {
+        if (isDarkPalette) Color(preset.darkAccentHex) else Color(preset.lightAccentHex)
+    } else {
+        Color(activePlugin.accentHex)
     }
 
-    val isDarkPalette = effectiveBaseTheme.isDarkPalette
-    val preset = obsidianConfig.accentPreset
-    val accent = if (isDarkPalette) Color(preset.darkAccentHex) else Color(preset.lightAccentHex)
-    val accentSoft = if (isDarkPalette) Color(preset.darkSoftBgHex) else Color(preset.lightSoftBgHex)
+    val accentSoft = if (obsidianConfig.useCustomAccentOverride) {
+        if (isDarkPalette) Color(preset.darkSoftBgHex) else Color(preset.lightSoftBgHex)
+    } else {
+        Color(activePlugin.accentSoftBgHex)
+    }
+
     val onAccent = if (isDarkPalette) {
-        Color(0xFF141D22)
+        Color(0xFF131D22)
     } else {
         Color(0xFFF8F6F0)
     }
 
-    val colorScheme = when (effectiveBaseTheme) {
-        ObsidianBaseTheme.SOURCE_TEMPLATE -> {
-            darkColorScheme(
-                primary = accent,
-                onPrimary = onAccent,
-                secondary = SourceTemplateTextSecondary,
-                onSecondary = SourceTemplatePageBg,
-                tertiary = accent,
-                background = SourceTemplatePageBg,
-                onBackground = SourceTemplateTextPrimary,
-                surface = SourceTemplateBlockSurface,
-                onSurface = SourceTemplateTextPrimary,
-                surfaceVariant = SourceTemplateElevatedSurface,
-                onSurfaceVariant = SourceTemplateTextSecondary,
-                outline = if (obsidianConfig.highContrastBorders) SourceTemplateBorderStrong else SourceTemplateBorder
-            )
-        }
-        ObsidianBaseTheme.DARK -> {
-            darkColorScheme(
-                primary = accent,
-                onPrimary = onAccent,
-                secondary = ObsidianDarkTextSecondary,
-                onSecondary = ObsidianDarkPageBg,
-                tertiary = accent,
-                background = ObsidianDarkPageBg,
-                onBackground = ObsidianDarkTextPrimary,
-                surface = ObsidianDarkBlockSurface,
-                onSurface = ObsidianDarkTextPrimary,
-                surfaceVariant = ObsidianDarkElevatedSurface,
-                onSurfaceVariant = ObsidianDarkTextSecondary,
-                outline = if (obsidianConfig.highContrastBorders) ObsidianDarkBorderStrong else ObsidianDarkBorder
-            )
-        }
-        ObsidianBaseTheme.LIGHT -> {
-            lightColorScheme(
-                primary = accent,
-                onPrimary = onAccent,
-                secondary = ObsidianLightTextSecondary,
-                onSecondary = ObsidianLightElevatedSurface,
-                tertiary = accent,
-                background = ObsidianLightPageBg,
-                onBackground = ObsidianLightTextPrimary,
-                surface = ObsidianLightBlockSurface,
-                onSurface = ObsidianLightTextPrimary,
-                surfaceVariant = ObsidianLightElevatedSurface,
-                onSurfaceVariant = ObsidianLightTextSecondary,
-                outline = if (obsidianConfig.highContrastBorders) ObsidianLightBorderStrong else ObsidianLightBorder
-            )
-        }
-        ObsidianBaseTheme.SEPIA -> {
-            lightColorScheme(
-                primary = accent,
-                onPrimary = onAccent,
-                secondary = WarmSepiaTextSecondary,
-                onSecondary = WarmSepiaElevatedSurface,
-                tertiary = accent,
-                background = WarmSepiaPageBg,
-                onBackground = WarmSepiaTextPrimary,
-                surface = WarmSepiaBlockSurface,
-                onSurface = WarmSepiaTextPrimary,
-                surfaceVariant = WarmSepiaElevatedSurface,
-                onSurfaceVariant = WarmSepiaTextSecondary,
-                outline = if (obsidianConfig.highContrastBorders) WarmSepiaBorderStrong else WarmSepiaBorder
-            )
-        }
+    val pageBg = Color(activePlugin.pageBgHex)
+    val vaultBg = Color(activePlugin.vaultBgHex)
+    val blockSurface = Color(activePlugin.blockSurfaceHex)
+    val elevatedSurface = Color(activePlugin.elevatedSurfaceHex)
+    val pillSurface = Color(activePlugin.pillMenuSurfaceHex)
+    val border = if (obsidianConfig.highContrastBorders) {
+        Color(activePlugin.borderStrongHex)
+    } else {
+        Color(activePlugin.borderHex)
+    }
+    val textPrimary = Color(activePlugin.textPrimaryHex)
+    val textSecondary = Color(activePlugin.textSecondaryHex)
+
+    val colorScheme = if (isDarkPalette) {
+        darkColorScheme(
+            primary = accent,
+            onPrimary = onAccent,
+            secondary = textSecondary,
+            onSecondary = pageBg,
+            tertiary = accent,
+            background = pageBg,
+            onBackground = textPrimary,
+            surface = blockSurface,
+            onSurface = textPrimary,
+            surfaceVariant = elevatedSurface,
+            onSurfaceVariant = textSecondary,
+            outline = border
+        )
+    } else {
+        lightColorScheme(
+            primary = accent,
+            onPrimary = onAccent,
+            secondary = textSecondary,
+            onSecondary = elevatedSurface,
+            tertiary = accent,
+            background = pageBg,
+            onBackground = textPrimary,
+            surface = blockSurface,
+            onSurface = textPrimary,
+            surfaceVariant = elevatedSurface,
+            onSurfaceVariant = textSecondary,
+            outline = border
+        )
     }
 
-    val tokens = when (effectiveBaseTheme) {
-        ObsidianBaseTheme.SOURCE_TEMPLATE -> {
-            val border = if (obsidianConfig.highContrastBorders) SourceTemplateBorderStrong else SourceTemplateBorder
-            ObsidianPageTokens(
-                isDark = true,
-                config = obsidianConfig,
-                pageBackground = SourceTemplatePageBg,
-                vaultBackground = SourceTemplateVaultBg,
-                blockSurface = SourceTemplateBlockSurface,
-                elevatedSurface = SourceTemplateElevatedSurface,
-                pillMenuSurface = SourceTemplatePillSurface,
-                borderColor = border,
-                gridLineColor = border.copy(alpha = 0.35f),
-                accentColor = accent,
-                accentSoftBg = accentSoft,
-                onAccentColor = onAccent,
-                inkPrimary = SourceTemplateTextPrimary,
-                inkSecondary = SourceTemplateTextSecondary
-            )
-        }
-        ObsidianBaseTheme.DARK -> {
-            val border = if (obsidianConfig.highContrastBorders) ObsidianDarkBorderStrong else ObsidianDarkBorder
-            ObsidianPageTokens(
-                isDark = true,
-                config = obsidianConfig,
-                pageBackground = ObsidianDarkPageBg,
-                vaultBackground = ObsidianDarkVaultBg,
-                blockSurface = ObsidianDarkBlockSurface,
-                elevatedSurface = ObsidianDarkElevatedSurface,
-                pillMenuSurface = ObsidianDarkPillSurface,
-                borderColor = border,
-                gridLineColor = border.copy(alpha = 0.35f),
-                accentColor = accent,
-                accentSoftBg = accentSoft,
-                onAccentColor = onAccent,
-                inkPrimary = ObsidianDarkTextPrimary,
-                inkSecondary = ObsidianDarkTextSecondary
-            )
-        }
-        ObsidianBaseTheme.LIGHT -> {
-            val border = if (obsidianConfig.highContrastBorders) ObsidianLightBorderStrong else ObsidianLightBorder
-            ObsidianPageTokens(
-                isDark = false,
-                config = obsidianConfig,
-                pageBackground = ObsidianLightPageBg,
-                vaultBackground = ObsidianLightVaultBg,
-                blockSurface = ObsidianLightBlockSurface,
-                elevatedSurface = ObsidianLightElevatedSurface,
-                pillMenuSurface = ObsidianLightPillSurface,
-                borderColor = border,
-                gridLineColor = border.copy(alpha = 0.40f),
-                accentColor = accent,
-                accentSoftBg = accentSoft,
-                onAccentColor = onAccent,
-                inkPrimary = ObsidianLightTextPrimary,
-                inkSecondary = ObsidianLightTextSecondary
-            )
-        }
-        ObsidianBaseTheme.SEPIA -> {
-            val border = if (obsidianConfig.highContrastBorders) WarmSepiaBorderStrong else WarmSepiaBorder
-            ObsidianPageTokens(
-                isDark = false,
-                config = obsidianConfig,
-                pageBackground = WarmSepiaPageBg,
-                vaultBackground = WarmSepiaVaultBg,
-                blockSurface = WarmSepiaBlockSurface,
-                elevatedSurface = WarmSepiaElevatedSurface,
-                pillMenuSurface = WarmSepiaPillSurface,
-                borderColor = border,
-                gridLineColor = border.copy(alpha = 0.40f),
-                accentColor = accent,
-                accentSoftBg = accentSoft,
-                onAccentColor = onAccent,
-                inkPrimary = WarmSepiaTextPrimary,
-                inkSecondary = WarmSepiaTextSecondary
-            )
-        }
-    }
+    val tokens = ObsidianPageTokens(
+        isDark = isDarkPalette,
+        activePlugin = activePlugin,
+        surfaceStyle = activePlugin.styleMode,
+        config = obsidianConfig,
+        pageBackground = pageBg,
+        vaultBackground = vaultBg,
+        blockSurface = blockSurface,
+        elevatedSurface = elevatedSurface,
+        pillMenuSurface = pillSurface,
+        borderColor = border,
+        gridLineColor = border.copy(alpha = if (isDarkPalette) 0.35f else 0.40f),
+        accentColor = accent,
+        accentSoftBg = accentSoft,
+        onAccentColor = onAccent,
+        inkPrimary = textPrimary,
+        inkSecondary = textSecondary
+    )
 
     CompositionLocalProvider(LocalObsidianTheme provides tokens) {
         MaterialTheme(

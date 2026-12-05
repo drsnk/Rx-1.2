@@ -49,8 +49,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
@@ -80,6 +84,7 @@ import com.example.R
 import com.example.model.AppSection
 import com.example.model.MenuBarPosition
 import com.example.model.MenuDockSide
+import com.example.model.ThemeSurfaceStyle
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalObsidianTheme
 import com.example.ui.theme.PlusJakartaSansFamily
@@ -118,7 +123,8 @@ fun AppSection.tabIcon(): ImageVector = when (this) {
 }
 
 /**
- * Flat Matte Obsidian Page Canvas Backdrop (Zero glass shaders, zero animations).
+ * Theme-plugin-aware Page Canvas Backdrop supporting Flat Matte, Tactile Neumorphic Clay,
+ * and Frosted Glassmorphic atmospheric lighting (Zero animations).
  */
 @Composable
 fun ObsidianPageBackdrop(
@@ -126,16 +132,54 @@ fun ObsidianPageBackdrop(
     content: @Composable BoxScope.() -> Unit
 ) {
     val obsidian = LocalObsidianTheme.current
+    val baseBg = obsidian.pageBackground
+    val accent = obsidian.accentColor
+    val surfaceStyle = obsidian.surfaceStyle
+
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(obsidian.pageBackground),
+            .background(baseBg)
+            .drawBehind {
+                if (surfaceStyle == ThemeSurfaceStyle.GLASSMORPHIC) {
+                    // Soft ambient atmospheric glows behind translucent frosted glass containers
+                    val topOrbRadius = size.minDimension * 0.65f
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                accent.copy(alpha = if (obsidian.isDark) 0.16f else 0.14f),
+                                Color.Transparent
+                            ),
+                            center = Offset(size.width * 0.85f, size.height * 0.14f),
+                            radius = topOrbRadius
+                        ),
+                        radius = topOrbRadius,
+                        center = Offset(size.width * 0.85f, size.height * 0.14f)
+                    )
+                    val bottomOrbRadius = size.minDimension * 0.72f
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                obsidian.elevatedSurface.copy(alpha = if (obsidian.isDark) 0.38f else 0.25f),
+                                Color.Transparent
+                            ),
+                            center = Offset(size.width * 0.15f, size.height * 0.82f),
+                            radius = bottomOrbRadius
+                        ),
+                        radius = bottomOrbRadius,
+                        center = Offset(size.width * 0.15f, size.height * 0.82f)
+                    )
+                }
+            },
         content = content
     )
 }
 
 /**
- * Flat Obsidian Callout / Note Block Container with crisp 1dp border and solid matte surface.
+ * Theme-plugin-aware Block Container supporting:
+ * - FLAT: Crisp 1dp border and solid matte surface.
+ * - NEUMORPHIC: Soft tactile extruded 3D relief with top-left light highlight bevel and bottom-right ambient shadow.
+ * - GLASSMORPHIC: Translucent frosted glass surface with diagonal specular rim reflection.
  */
 @Composable
 fun ObsidianBlockContainer(
@@ -147,17 +191,115 @@ fun ObsidianBlockContainer(
     val obsidian = LocalObsidianTheme.current
     val fill = if (elevated) obsidian.elevatedSurface else obsidian.blockSurface
 
-    Box(
-        modifier = modifier
-            .clip(shape)
-            .background(fill)
-            .border(
-                width = 1.dp,
-                color = obsidian.borderColor,
-                shape = shape
-            ),
-        content = content
-    )
+    when (obsidian.surfaceStyle) {
+        ThemeSurfaceStyle.NEUMORPHIC -> {
+            val neuShape = RoundedCornerShape(12.dp)
+            val topLightColor = if (obsidian.isDark) {
+                Color.White.copy(alpha = 0.09f)
+            } else {
+                Color.White.copy(alpha = 0.88f)
+            }
+            val bottomShadowColor = if (obsidian.isDark) {
+                Color.Black.copy(alpha = 0.45f)
+            } else {
+                Color(0xFFA2B0C2).copy(alpha = 0.52f)
+            }
+
+            Box(
+                modifier = modifier
+                    .drawBehind {
+                        val cornerPx = 12.dp.toPx()
+                        val offsetPx = 2.5.dp.toPx()
+                        // Top-left soft neumorphic light halo
+                        drawRoundRect(
+                            color = topLightColor,
+                            topLeft = Offset(-offsetPx, -offsetPx),
+                            size = Size(size.width, size.height),
+                            cornerRadius = CornerRadius(cornerPx, cornerPx)
+                        )
+                        // Bottom-right soft neumorphic ambient drop shadow
+                        drawRoundRect(
+                            color = bottomShadowColor,
+                            topLeft = Offset(offsetPx, offsetPx),
+                            size = Size(size.width, size.height),
+                            cornerRadius = CornerRadius(cornerPx, cornerPx)
+                        )
+                    }
+                    .clip(neuShape)
+                    .background(
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                obsidian.elevatedSurface,
+                                fill
+                            )
+                        )
+                    )
+                    .border(
+                        width = 1.2.dp,
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                topLightColor,
+                                bottomShadowColor
+                            )
+                        ),
+                        shape = neuShape
+                    ),
+                content = content
+            )
+        }
+
+        ThemeSurfaceStyle.GLASSMORPHIC -> {
+            val glassShape = RoundedCornerShape(11.dp)
+            val glassFill = fill.copy(alpha = if (obsidian.isDark) 0.72f else 0.76f)
+            val specularTopLeft = if (obsidian.isDark) {
+                Color.White.copy(alpha = 0.36f)
+            } else {
+                Color.White.copy(alpha = 0.75f)
+            }
+            val specularBottomRight = obsidian.accentColor.copy(alpha = 0.26f)
+
+            Box(
+                modifier = modifier
+                    .clip(glassShape)
+                    .background(glassFill)
+                    .background(
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = if (obsidian.isDark) 0.08f else 0.24f),
+                                Color.Transparent,
+                                obsidian.accentColor.copy(alpha = 0.05f)
+                            )
+                        )
+                    )
+                    .border(
+                        width = 1.15.dp,
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                specularTopLeft,
+                                obsidian.borderColor.copy(alpha = 0.45f),
+                                specularBottomRight
+                            )
+                        ),
+                        shape = glassShape
+                    ),
+                content = content
+            )
+        }
+
+        ThemeSurfaceStyle.FLAT -> {
+            Box(
+                modifier = modifier
+                    .clip(shape)
+                    .background(fill)
+                    .border(
+                        width = 1.dp,
+                        color = obsidian.borderColor,
+                        shape = shape
+                    ),
+                content = content
+            )
+        }
+    }
 }
 
 /**
@@ -1055,15 +1197,13 @@ private fun rememberRealTimeAppTelemetry(): RealTimeAppTelemetry {
 }
 
 /**
- * Renders 2 tiny muted-color real-time resource donuts (CPU Power & RAM Usage)
- * in the exact same 46.dp vertical column as the menubar (Left or Right screen edge),
- * always pinned to the extreme edges of the screen based on the menubar's position:
- * - When the menubar is near the middle (`verticalBias in -0.32f..0.32f`), one tiny donut sits
- *   at the extreme Top edge of the menubar column and the other sits at the extreme Bottom edge.
- * - When the menubar is positioned toward the Top edge (`verticalBias < -0.32f`), both tiny donuts
- *   sit at the extreme Bottom edge of the menubar column.
- * - When the menubar is positioned toward the Bottom edge (`verticalBias > 0.32f`), both tiny donuts
- *   sit at the extreme Top edge of the menubar column.
+ * Renders the 2 real-time resource donuts (CPU Power & RAM Usage) paired together
+ * inside a unified vertical capsule in the exact same 46.dp column as the menubar (Left or Right edge),
+ * always pinned to the extreme edge of the screen based on the menubar's position:
+ * - When the menubar is in the upper half or center (`verticalBias <= 0.05f`), the paired CPU + RAM
+ *   capsule sits at the extreme Bottom edge of the menubar column.
+ * - When the menubar is in the lower half (`verticalBias > 0.05f`), the paired CPU + RAM
+ *   capsule sits at the extreme Top edge of the menubar column.
  */
 @Composable
 fun BoxScope.MenuColumnResourceDonutsOverlay(
@@ -1075,116 +1215,73 @@ fun BoxScope.MenuColumnResourceDonutsOverlay(
 
     val topCornerAlignment = if (isLeftDocked) Alignment.TopStart else Alignment.TopEnd
     val bottomCornerAlignment = if (isLeftDocked) Alignment.BottomStart else Alignment.BottomEnd
+    val pinToBottomEdge = menuPosition.verticalBias <= 0.05f
+    val extremeEdgeAlignment = if (pinToBottomEdge) bottomCornerAlignment else topCornerAlignment
 
-    // Muted, eye-friendly colors for CPU and RAM donuts
+    // Distinct, high-visibility muted colors for CPU and RAM donut rings
     val cpuRingColor = when {
-        telemetry.cpuPercent >= 70 -> Color(0xFFC89B57).copy(alpha = 0.82f) // Muted warm amber
-        obsidian.isDark -> Color(0xFF6BAF8D).copy(alpha = 0.78f)            // Muted clinical sage
-        else -> Color(0xFF3B7A5A).copy(alpha = 0.74f)                       // Muted forest sage
+        telemetry.cpuPercent >= 65 -> Color(0xFFD99B38) // Muted warm amber
+        obsidian.isDark -> Color(0xFF62C294)            // Muted clinical sage-emerald
+        else -> Color(0xFF2D8559)                       // Muted forest sage
     }
     val ramRingColor = if (obsidian.isDark) {
-        Color(0xFF7B9EB2).copy(alpha = 0.78f) // Muted slate-teal
+        Color(0xFF5AB8C8) // Muted clinical seafoam-cyan
     } else {
-        Color(0xFF426E7D).copy(alpha = 0.74f) // Muted mineral slate-teal
+        Color(0xFF247A8A) // Muted deep mineral teal
     }
 
-    when {
-        menuPosition.verticalBias < -0.32f -> {
-            // Menubar is near the top edge -> pin both tiny donuts to the extreme bottom edge of the menubar column
-            Column(
-                modifier = Modifier
-                    .align(bottomCornerAlignment)
-                    .padding(horizontal = 4.dp, vertical = 4.dp)
-                    .width(46.dp)
-                    .testTag("menu_column_telemetry_donuts_bottom"),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                TinyMutedTelemetryDonut(
-                    label = "CPU",
-                    percent = telemetry.cpuPercent,
-                    fraction = telemetry.cpuFraction,
-                    ringColor = cpuRingColor,
-                    testTag = "menu_column_cpu_donut",
-                    contentDescription = "Real-time CPU power ${telemetry.cpuPercent} percent"
-                )
-                TinyMutedTelemetryDonut(
-                    label = "RAM",
-                    percent = telemetry.ramPercent,
-                    fraction = telemetry.ramFraction,
-                    ringColor = ramRingColor,
-                    testTag = "menu_column_ram_donut",
-                    contentDescription = "Real-time RAM usage ${telemetry.ramPercent} percent (${telemetry.ramUsedMb} MB)"
-                )
-            }
-        }
+    val capsuleShape = RoundedCornerShape(percent = 50)
 
-        menuPosition.verticalBias > 0.32f -> {
-            // Menubar is near the bottom edge -> pin both tiny donuts to the extreme top edge of the menubar column
-            Column(
-                modifier = Modifier
-                    .align(topCornerAlignment)
-                    .padding(horizontal = 4.dp, vertical = 4.dp)
-                    .width(46.dp)
-                    .testTag("menu_column_telemetry_donuts_top"),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                TinyMutedTelemetryDonut(
-                    label = "CPU",
-                    percent = telemetry.cpuPercent,
-                    fraction = telemetry.cpuFraction,
-                    ringColor = cpuRingColor,
-                    testTag = "menu_column_cpu_donut",
-                    contentDescription = "Real-time CPU power ${telemetry.cpuPercent} percent"
+    Box(
+        modifier = Modifier
+            .align(extremeEdgeAlignment)
+            .padding(horizontal = 4.dp, vertical = 6.dp)
+            .width(46.dp)
+            .testTag(
+                if (pinToBottomEdge) "menu_column_telemetry_donuts_bottom"
+                else "menu_column_telemetry_donuts_top"
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .width(44.dp)
+                .clip(capsuleShape)
+                .background(obsidian.elevatedSurface)
+                .border(
+                    width = 1.25.dp,
+                    color = obsidian.accentColor.copy(alpha = 0.55f),
+                    shape = capsuleShape
                 )
-                TinyMutedTelemetryDonut(
-                    label = "RAM",
-                    percent = telemetry.ramPercent,
-                    fraction = telemetry.ramFraction,
-                    ringColor = ramRingColor,
-                    testTag = "menu_column_ram_donut",
-                    contentDescription = "Real-time RAM usage ${telemetry.ramPercent} percent (${telemetry.ramUsedMb} MB)"
-                )
-            }
-        }
-
-        else -> {
-            // Menubar is in the middle region -> pin CPU tiny donut to the extreme Top edge
-            // and RAM tiny donut to the extreme Bottom edge of the menubar column
-            Box(
-                modifier = Modifier
-                    .align(topCornerAlignment)
-                    .padding(horizontal = 4.dp, vertical = 4.dp)
-                    .width(46.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                TinyMutedTelemetryDonut(
-                    label = "CPU",
-                    percent = telemetry.cpuPercent,
-                    fraction = telemetry.cpuFraction,
-                    ringColor = cpuRingColor,
-                    testTag = "menu_column_cpu_donut",
-                    contentDescription = "Real-time CPU power ${telemetry.cpuPercent} percent"
-                )
-            }
+                .padding(vertical = 5.dp, horizontal = 3.dp)
+                .testTag("menu_column_paired_telemetry_capsule"),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            TinyMutedTelemetryDonut(
+                label = "CPU",
+                percent = telemetry.cpuPercent,
+                fraction = telemetry.cpuFraction,
+                ringColor = cpuRingColor,
+                testTag = "menu_column_cpu_donut",
+                contentDescription = "Real-time CPU power ${telemetry.cpuPercent} percent"
+            )
 
             Box(
                 modifier = Modifier
-                    .align(bottomCornerAlignment)
-                    .padding(horizontal = 4.dp, vertical = 4.dp)
-                    .width(46.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                TinyMutedTelemetryDonut(
-                    label = "RAM",
-                    percent = telemetry.ramPercent,
-                    fraction = telemetry.ramFraction,
-                    ringColor = ramRingColor,
-                    testTag = "menu_column_ram_donut",
-                    contentDescription = "Real-time RAM usage ${telemetry.ramPercent} percent (${telemetry.ramUsedMb} MB)"
-                )
-            }
+                    .width(26.dp)
+                    .height(1.dp)
+                    .background(obsidian.borderColor)
+            )
+
+            TinyMutedTelemetryDonut(
+                label = "RAM",
+                percent = telemetry.ramPercent,
+                fraction = telemetry.ramFraction,
+                ringColor = ramRingColor,
+                testTag = "menu_column_ram_donut",
+                contentDescription = "Real-time RAM usage ${telemetry.ramPercent} percent (${telemetry.ramUsedMb} MB)"
+            )
         }
     }
 }
@@ -1199,27 +1296,28 @@ private fun TinyMutedTelemetryDonut(
     contentDescription: String
 ) {
     val obsidian = LocalObsidianTheme.current
-    val trackColor = obsidian.borderColor.copy(alpha = 0.42f)
-    val surfaceColor = obsidian.pillMenuSurface.copy(alpha = 0.74f)
-    val borderColor = obsidian.borderColor.copy(alpha = 0.52f)
+    val trackColor = if (obsidian.isDark) {
+        obsidian.borderColor.copy(alpha = 0.85f)
+    } else {
+        obsidian.borderColor.copy(alpha = 0.90f)
+    }
 
     Box(
         modifier = Modifier
-            .size(34.dp)
+            .size(38.dp)
             .clip(CircleShape)
-            .background(surfaceColor)
-            .border(width = 0.8.dp, color = borderColor, shape = CircleShape)
+            .background(obsidian.pageBackground)
             .semantics { this.contentDescription = contentDescription }
             .testTag(testTag),
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.size(27.dp)) {
-            val strokePx = 2.6.dp.toPx()
+        Canvas(modifier = Modifier.size(35.dp)) {
+            val strokePx = 3.6.dp.toPx()
             val diameter = size.minDimension - strokePx
             val topLeftOffset = Offset(strokePx / 2f, strokePx / 2f)
             val arcSize = androidx.compose.ui.geometry.Size(diameter, diameter)
 
-            // Muted background donut track
+            // Clearly visible full 360° muted donut track
             drawArc(
                 color = trackColor,
                 startAngle = 0f,
@@ -1230,8 +1328,8 @@ private fun TinyMutedTelemetryDonut(
                 style = Stroke(width = strokePx, cap = StrokeCap.Round)
             )
 
-            // Muted real-time usage donut arc
-            val sweep = (fraction.coerceIn(0.03f, 1f) * 360f)
+            // High-visibility muted real-time usage donut arc (minimum 42° sweep so low CPU is still clearly visible)
+            val sweep = (fraction.coerceIn(0.12f, 1f) * 360f)
             drawArc(
                 color = ringColor,
                 startAngle = -90f,
@@ -1250,22 +1348,23 @@ private fun TinyMutedTelemetryDonut(
             Text(
                 text = label,
                 fontFamily = JetBrainsMonoFamily,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 5.5.sp,
-                lineHeight = 6.sp,
-                color = obsidian.inkSecondary.copy(alpha = 0.82f),
+                fontWeight = FontWeight.Bold,
+                fontSize = 7.2.sp,
+                lineHeight = 7.5.sp,
+                color = ringColor,
                 textAlign = TextAlign.Center
             )
             Text(
                 text = "$percent%",
                 fontFamily = JetBrainsMonoFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = 6.8.sp,
-                lineHeight = 7.sp,
-                color = obsidian.inkPrimary.copy(alpha = 0.86f),
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 8.5.sp,
+                lineHeight = 9.sp,
+                color = obsidian.inkPrimary,
                 textAlign = TextAlign.Center
             )
         }
     }
 }
+
 

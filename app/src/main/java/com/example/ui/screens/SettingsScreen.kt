@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.LightMode
@@ -44,6 +45,11 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,12 +59,14 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.AppSection
+import com.example.model.BuiltInThemePlugins
 import com.example.model.ClinicProfile
 import com.example.model.DatabaseExportFormat
 import com.example.model.DatabaseImportMode
@@ -73,9 +81,13 @@ import com.example.model.PrescriptionPageSize
 import com.example.model.QrDeltaScope
 import com.example.model.ServerlessSyncChannel
 import com.example.model.TemperatureUnit
+import com.example.ui.components.AddThemePluginDialog
 import com.example.ui.components.ClientDatabaseManagerCard
 import com.example.ui.components.ObsidianBlockContainer
 import com.example.ui.components.ServerlessSyncStudioCard
+import com.example.ui.components.ThemePluginSelectorCard
+import com.example.ui.components.ThemePluginSerializer
+import com.example.ui.components.correspondingBaseTheme
 import com.example.ui.components.rememberResponsiveMenuPadding
 import com.example.ui.components.tabIcon
 import com.example.ui.theme.JetBrainsMonoFamily
@@ -151,15 +163,54 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val obsidian = LocalObsidianTheme.current
+    val context = LocalContext.current
     val scrollState = rememberScrollState()
     val (startPad, endPad) = rememberResponsiveMenuPadding(menuPosition.dockSide)
+    var isAddThemePluginDialogOpen by remember { mutableStateOf(false) }
 
-    val activeBaseTheme = when (obsidianConfig.baseTheme) {
-        ObsidianBaseTheme.SOURCE_TEMPLATE -> ObsidianBaseTheme.SOURCE_TEMPLATE
-        ObsidianBaseTheme.SEPIA -> ObsidianBaseTheme.SEPIA
-        ObsidianBaseTheme.DARK, ObsidianBaseTheme.LIGHT -> {
-            if (isDarkMode) ObsidianBaseTheme.DARK else ObsidianBaseTheme.LIGHT
+    LaunchedEffect(Unit) {
+        if (obsidianConfig.installedCustomPlugins.isEmpty()) {
+            val (savedPlugins, savedActiveId) = ThemePluginSerializer.loadCustomPluginsFromPrefs(context)
+            if (savedPlugins.isNotEmpty() || savedActiveId != null) {
+                onUpdateObsidianTheme { current ->
+                    val mergedPlugins = if (savedPlugins.isNotEmpty()) savedPlugins else current.installedCustomPlugins
+                    val resolvedActive = savedActiveId ?: current.activePluginId
+                    current.copy(
+                        installedCustomPlugins = mergedPlugins,
+                        activePluginId = resolvedActive
+                    )
+                }
+            }
         }
+    }
+
+    val activePlugin = obsidianConfig.resolveActivePlugin()
+    val allThemePlugins = obsidianConfig.allAvailablePlugins
+
+    if (isAddThemePluginDialogOpen) {
+        AddThemePluginDialog(
+            activePlugin = activePlugin,
+            onDismiss = { isAddThemePluginDialogOpen = false },
+            onInstallPlugin = { newPlugin ->
+                onSetDarkMode(newPlugin.isDark)
+                onUpdateObsidianTheme { current ->
+                    val updatedCustom = current.installedCustomPlugins
+                        .filterNot { it.id == newPlugin.id } + newPlugin
+                    ThemePluginSerializer.saveCustomPluginsToPrefs(
+                        context = context,
+                        customPlugins = updatedCustom,
+                        activePluginId = newPlugin.id
+                    )
+                    current.copy(
+                        installedCustomPlugins = updatedCustom,
+                        activePluginId = newPlugin.id,
+                        baseTheme = newPlugin.correspondingBaseTheme(),
+                        useCustomAccentOverride = false
+                    )
+                }
+                isAddThemePluginDialogOpen = false
+            }
+        )
     }
 
     Column(
@@ -186,7 +237,7 @@ fun SettingsScreen(
             )
         }
 
-        // CARD 1: THEMES (Eye-Friendly Palettes: Dark, Light, Original, Warm)
+        // CARD 1: THEMES (Plugin Architecture: Built-In + Neumorphic + Glassmorphic + User Plugins)
         ObsidianBlockContainer(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(8.dp),
@@ -230,109 +281,118 @@ fun SettingsScreen(
                         )
                     }
 
-                    OutlinedButton(
-                        onClick = onResetObsidianTheme,
-                        shape = RoundedCornerShape(6.dp),
-                        border = BorderStroke(1.dp, obsidian.borderColor)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Refresh,
-                            contentDescription = "Reset",
-                            tint = obsidian.inkPrimary,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "Reset",
-                            fontSize = 11.sp,
-                            color = obsidian.inkPrimary
-                        )
+                        OutlinedButton(
+                            onClick = { isAddThemePluginDialogOpen = true },
+                            shape = RoundedCornerShape(6.dp),
+                            border = BorderStroke(1.dp, obsidian.accentColor),
+                            modifier = Modifier.testTag("add_theme_plugin_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Add,
+                                contentDescription = "Add Theme Plugin",
+                                tint = obsidian.accentColor,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Add",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = obsidian.accentColor
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                onResetObsidianTheme()
+                                ThemePluginSerializer.saveCustomPluginsToPrefs(
+                                    context = context,
+                                    customPlugins = obsidianConfig.installedCustomPlugins,
+                                    activePluginId = BuiltInThemePlugins.DARK.id
+                                )
+                            },
+                            shape = RoundedCornerShape(6.dp),
+                            border = BorderStroke(1.dp, obsidian.borderColor)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = "Reset",
+                                tint = obsidian.inkPrimary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Reset",
+                                fontSize = 11.sp,
+                                color = obsidian.inkPrimary
+                            )
+                        }
                     }
                 }
 
-                // 2x2 Grid of Eye-Friendly Theme Cards: Dark, Light, Original, Warm
+                // Dynamic 2-Column Plugin Grid (Dark, Light, Original, Warm, Neumorphic, Glassmorphic + Custom Plugins)
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        ObsidianModeCard(
-                            title = "Dark",
-                            icon = Icons.Filled.DarkMode,
-                            selected = activeBaseTheme == ObsidianBaseTheme.DARK,
-                            bgColor = Color(0xFF21262D),
-                            textColor = Color(0xFFD5DCE2),
-                            accentColor = obsidian.accentColor,
-                            onClick = {
-                                onSetDarkMode(true)
-                                onUpdateObsidianTheme { it.copy(baseTheme = ObsidianBaseTheme.DARK) }
-                            },
-                            testTag = "select_dark_mode_card",
-                            modifier = Modifier.weight(1f)
-                        )
+                    allThemePlugins.chunked(2).forEach { rowPlugins ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            rowPlugins.forEach { plugin ->
+                                val isSelected = activePlugin.id == plugin.id
 
-                        ObsidianModeCard(
-                            title = "Light",
-                            icon = Icons.Filled.LightMode,
-                            selected = activeBaseTheme == ObsidianBaseTheme.LIGHT,
-                            bgColor = Color(0xFFEFECE4),
-                            textColor = Color(0xFF2C3230),
-                            accentColor = obsidian.accentColor,
-                            onClick = {
-                                onSetDarkMode(false)
-                                onUpdateObsidianTheme { it.copy(baseTheme = ObsidianBaseTheme.LIGHT) }
-                            },
-                            testTag = "select_light_mode_card",
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        ObsidianModeCard(
-                            title = "Original",
-                            icon = Icons.Filled.AutoAwesome,
-                            selected = activeBaseTheme == ObsidianBaseTheme.SOURCE_TEMPLATE,
-                            bgColor = Color(0xFF1C2C33),
-                            textColor = Color(0xFFD3E2E6),
-                            accentColor = Color(0xFF5CA8AF),
-                            onClick = {
-                                onSetDarkMode(true)
-                                onUpdateObsidianTheme {
-                                    it.copy(
-                                        baseTheme = ObsidianBaseTheme.SOURCE_TEMPLATE,
-                                        accentPreset = ObsidianAccentPreset.TEMPLATE_CYAN
-                                    )
-                                }
-                            },
-                            testTag = "select_template_mode_card",
-                            modifier = Modifier.weight(1f)
-                        )
-
-                        ObsidianModeCard(
-                            title = "Warm",
-                            icon = Icons.Filled.LightMode,
-                            selected = activeBaseTheme == ObsidianBaseTheme.SEPIA,
-                            bgColor = Color(0xFFEAE2D3),
-                            textColor = Color(0xFF362E24),
-                            accentColor = Color(0xFF8F6524),
-                            onClick = {
-                                onSetDarkMode(false)
-                                onUpdateObsidianTheme {
-                                    it.copy(
-                                        baseTheme = ObsidianBaseTheme.SEPIA,
-                                        accentPreset = ObsidianAccentPreset.AMBER_GOLD
-                                    )
-                                }
-                            },
-                            testTag = "select_sepia_mode_card",
-                            modifier = Modifier.weight(1f)
-                        )
+                                ThemePluginSelectorCard(
+                                    plugin = plugin,
+                                    selected = isSelected,
+                                    onSelect = {
+                                        onSetDarkMode(plugin.isDark)
+                                        onUpdateObsidianTheme { current ->
+                                            ThemePluginSerializer.saveCustomPluginsToPrefs(
+                                                context = context,
+                                                customPlugins = current.installedCustomPlugins,
+                                                activePluginId = plugin.id
+                                            )
+                                            current.copy(
+                                                baseTheme = plugin.correspondingBaseTheme(),
+                                                activePluginId = plugin.id,
+                                                useCustomAccentOverride = false
+                                            )
+                                        }
+                                    },
+                                    onDeleteCustomPlugin = if (!plugin.isBuiltIn) {
+                                        {
+                                            onUpdateObsidianTheme { current ->
+                                                val remaining = current.installedCustomPlugins.filterNot { it.id == plugin.id }
+                                                val nextActiveId = if (current.activePluginId == plugin.id) {
+                                                    BuiltInThemePlugins.DARK.id
+                                                } else {
+                                                    current.activePluginId
+                                                }
+                                                ThemePluginSerializer.saveCustomPluginsToPrefs(
+                                                    context = context,
+                                                    customPlugins = remaining,
+                                                    activePluginId = nextActiveId
+                                                )
+                                                current.copy(
+                                                    installedCustomPlugins = remaining,
+                                                    activePluginId = nextActiveId
+                                                )
+                                            }
+                                        }
+                                    } else null,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            if (rowPlugins.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
                     }
                 }
 
@@ -341,12 +401,19 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    val isDarkPalette = activeBaseTheme.isDarkPalette
+                    val isDarkPalette = activePlugin.isDark
                     ObsidianAccentPreset.entries.forEach { preset ->
-                        val selected = obsidianConfig.accentPreset == preset
+                        val selected = obsidianConfig.useCustomAccentOverride && obsidianConfig.accentPreset == preset
                         val swatch = Color(if (isDarkPalette) preset.darkAccentHex else preset.lightAccentHex)
                         Surface(
-                            onClick = { onUpdateObsidianTheme { it.copy(accentPreset = preset) } },
+                            onClick = {
+                                onUpdateObsidianTheme {
+                                    it.copy(
+                                        accentPreset = preset,
+                                        useCustomAccentOverride = true
+                                    )
+                                }
+                            },
                             shape = RoundedCornerShape(6.dp),
                             color = if (selected) obsidian.accentSoftBg else obsidian.pageBackground,
                             border = BorderStroke(
@@ -1087,55 +1154,5 @@ fun SettingsScreen(
             onClearDatabaseScope = onClearDatabaseScope,
             onRestoreDefaultsScope = onRestoreDefaultsScope
         )
-    }
-}
-
-@Composable
-private fun ObsidianModeCard(
-    title: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    selected: Boolean,
-    bgColor: Color,
-    textColor: Color,
-    accentColor: Color,
-    onClick: () -> Unit,
-    testTag: String,
-    modifier: Modifier = Modifier
-) {
-    val obsidian = LocalObsidianTheme.current
-    val shape = RoundedCornerShape(8.dp)
-
-    Box(
-        modifier = modifier
-            .clip(shape)
-            .background(bgColor)
-            .border(
-                width = if (selected) 2.dp else 1.dp,
-                color = if (selected) accentColor else obsidian.borderColor,
-                shape = shape
-            )
-            .clickable(onClick = onClick)
-            .padding(vertical = 12.dp, horizontal = 10.dp)
-            .testTag(testTag)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = title,
-                tint = if (selected) accentColor else textColor,
-                modifier = Modifier.size(18.dp)
-            )
-            Text(
-                text = title,
-                fontFamily = SpaceGroteskFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = 13.sp,
-                color = textColor
-            )
-        }
     }
 }

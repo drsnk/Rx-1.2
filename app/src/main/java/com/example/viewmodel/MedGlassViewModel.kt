@@ -620,14 +620,17 @@ class MedGlassViewModel : ViewModel() {
     fun toggleDarkMode() {
         _uiState.update { state ->
             val nextDark = !state.isDarkMode
+            val targetBase = if (nextDark) {
+                com.example.model.ObsidianBaseTheme.DARK
+            } else {
+                com.example.model.ObsidianBaseTheme.LIGHT
+            }
             state.copy(
                 isDarkMode = nextDark,
                 obsidianTheme = state.obsidianTheme.copy(
-                    baseTheme = if (nextDark) {
-                        com.example.model.ObsidianBaseTheme.DARK
-                    } else {
-                        com.example.model.ObsidianBaseTheme.LIGHT
-                    }
+                    baseTheme = targetBase,
+                    activePluginId = targetBase.pluginId,
+                    useCustomAccentOverride = false
                 )
             )
         }
@@ -635,14 +638,16 @@ class MedGlassViewModel : ViewModel() {
 
     fun setDarkMode(enabled: Boolean) {
         _uiState.update { state ->
+            val targetBase = if (enabled) {
+                com.example.model.ObsidianBaseTheme.DARK
+            } else {
+                com.example.model.ObsidianBaseTheme.LIGHT
+            }
             state.copy(
                 isDarkMode = enabled,
                 obsidianTheme = state.obsidianTheme.copy(
-                    baseTheme = if (enabled) {
-                        com.example.model.ObsidianBaseTheme.DARK
-                    } else {
-                        com.example.model.ObsidianBaseTheme.LIGHT
-                    }
+                    baseTheme = targetBase,
+                    activePluginId = targetBase.pluginId
                 )
             )
         }
@@ -687,15 +692,24 @@ class MedGlassViewModel : ViewModel() {
     }
 
     fun updateObsidianTheme(transform: (ObsidianThemeConfig) -> ObsidianThemeConfig) {
-        _uiState.update { it.copy(obsidianTheme = transform(it.obsidianTheme)) }
+        _uiState.update { state ->
+            val updatedTheme = transform(state.obsidianTheme)
+            val resolvedPlugin = updatedTheme.resolveActivePlugin()
+            state.copy(
+                isDarkMode = resolvedPlugin.isDark,
+                obsidianTheme = updatedTheme
+            )
+        }
     }
 
     fun resetObsidianThemeDefaults() {
-        _uiState.update {
-            it.copy(
+        _uiState.update { state ->
+            state.copy(
                 isDarkMode = true,
-                obsidianTheme = ObsidianThemeConfig(),
-                statusBannerMessage = "Reset to Obsidian Vault Defaults"
+                obsidianTheme = ObsidianThemeConfig(
+                    installedCustomPlugins = state.obsidianTheme.installedCustomPlugins
+                ),
+                statusBannerMessage = "Reset to Default Theme"
             )
         }
     }

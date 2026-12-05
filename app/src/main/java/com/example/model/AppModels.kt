@@ -60,11 +60,169 @@ enum class PrescriptionPageSize(
     )
 }
 
-enum class ObsidianBaseTheme(val title: String, val isDarkPalette: Boolean) {
-    DARK("Dark", true),
-    LIGHT("Light", false),
-    SOURCE_TEMPLATE("Original", true),
-    SEPIA("Warm", false)
+enum class ThemeSurfaceStyle(val displayName: String) {
+    FLAT("Flat Matte"),
+    NEUMORPHIC("Neumorphic"),
+    GLASSMORPHIC("Glassmorphic")
+}
+
+enum class ObsidianBaseTheme(
+    val pluginId: String,
+    val title: String,
+    val isDarkPalette: Boolean
+) {
+    DARK("plugin_dark", "Dark", true),
+    LIGHT("plugin_light", "Light", false),
+    SOURCE_TEMPLATE("plugin_original", "Original", true),
+    SEPIA("plugin_warm", "Warm", false),
+    NEUMORPHIC("plugin_neumorphic", "Neumorphic", false),
+    GLASSMORPHIC("plugin_glassmorphic", "Glassmorphic", true)
+}
+
+data class ThemePlugin(
+    val id: String,
+    val name: String,
+    val styleMode: ThemeSurfaceStyle = ThemeSurfaceStyle.FLAT,
+    val isDark: Boolean = true,
+    val isBuiltIn: Boolean = false,
+    val pageBgHex: Long,
+    val vaultBgHex: Long,
+    val blockSurfaceHex: Long,
+    val elevatedSurfaceHex: Long,
+    val pillMenuSurfaceHex: Long,
+    val borderHex: Long,
+    val borderStrongHex: Long,
+    val accentHex: Long,
+    val accentSoftBgHex: Long,
+    val textPrimaryHex: Long,
+    val textSecondaryHex: Long
+)
+
+object BuiltInThemePlugins {
+    val DARK = ThemePlugin(
+        id = "plugin_dark",
+        name = "Dark",
+        styleMode = ThemeSurfaceStyle.FLAT,
+        isDark = true,
+        isBuiltIn = true,
+        pageBgHex = 0xFF21262D,
+        vaultBgHex = 0xFF1B2026,
+        blockSurfaceHex = 0xFF282E37,
+        elevatedSurfaceHex = 0xFF303842,
+        pillMenuSurfaceHex = 0xFF2B323B,
+        borderHex = 0xFF3B4450,
+        borderStrongHex = 0xFF525E6E,
+        accentHex = 0xFF5CA8AF,
+        accentSoftBgHex = 0xFF21383D,
+        textPrimaryHex = 0xFFD5DCE2,
+        textSecondaryHex = 0xFF98A4B0
+    )
+
+    val LIGHT = ThemePlugin(
+        id = "plugin_light",
+        name = "Light",
+        styleMode = ThemeSurfaceStyle.FLAT,
+        isDark = false,
+        isBuiltIn = true,
+        pageBgHex = 0xFFEFECE4,
+        vaultBgHex = 0xFFF6F4EE,
+        blockSurfaceHex = 0xFFF5F2EB,
+        elevatedSurfaceHex = 0xFFFAF8F3,
+        pillMenuSurfaceHex = 0xFFE5E1D7,
+        borderHex = 0xFFD5D0C3,
+        borderStrongHex = 0xFFB7B0A0,
+        accentHex = 0xFF2F757C,
+        accentSoftBgHex = 0xFFDDEAEB,
+        textPrimaryHex = 0xFF2C3230,
+        textSecondaryHex = 0xFF616A66
+    )
+
+    val ORIGINAL = ThemePlugin(
+        id = "plugin_original",
+        name = "Original",
+        styleMode = ThemeSurfaceStyle.FLAT,
+        isDark = true,
+        isBuiltIn = true,
+        pageBgHex = 0xFF1C2C33,
+        vaultBgHex = 0xFF16242A,
+        blockSurfaceHex = 0xFF23363E,
+        elevatedSurfaceHex = 0xFF2B414A,
+        pillMenuSurfaceHex = 0xFF263B44,
+        borderHex = 0xFF36515C,
+        borderStrongHex = 0xFF4C6E7C,
+        accentHex = 0xFF5CA8AF,
+        accentSoftBgHex = 0xFF21383D,
+        textPrimaryHex = 0xFFD3E2E6,
+        textSecondaryHex = 0xFF95B0B9
+    )
+
+    val WARM = ThemePlugin(
+        id = "plugin_warm",
+        name = "Warm",
+        styleMode = ThemeSurfaceStyle.FLAT,
+        isDark = false,
+        isBuiltIn = true,
+        pageBgHex = 0xFFEAE2D3,
+        vaultBgHex = 0xFFF2ECE0,
+        blockSurfaceHex = 0xFFF0E9DC,
+        elevatedSurfaceHex = 0xFFF7F2E7,
+        pillMenuSurfaceHex = 0xFFE0D7C6,
+        borderHex = 0xFFCEC3B0,
+        borderStrongHex = 0xFFB0A38D,
+        accentHex = 0xFF8F6524,
+        accentSoftBgHex = 0xFFEDE3D2,
+        textPrimaryHex = 0xFF362E24,
+        textSecondaryHex = 0xFF6C5F50
+    )
+
+    val NEUMORPHIC = ThemePlugin(
+        id = "plugin_neumorphic",
+        name = "Neumorphic",
+        styleMode = ThemeSurfaceStyle.NEUMORPHIC,
+        isDark = false,
+        isBuiltIn = true,
+        pageBgHex = 0xFFE3E8EF,
+        vaultBgHex = 0xFFDCE2EA,
+        blockSurfaceHex = 0xFFE3E8EF,
+        elevatedSurfaceHex = 0xFFECF1F7,
+        pillMenuSurfaceHex = 0xFFE3E8EF,
+        borderHex = 0xFFC5CEDB,
+        borderStrongHex = 0xFFA6B2C4,
+        accentHex = 0xFF3A7B8C,
+        accentSoftBgHex = 0xFFD3E3E8,
+        textPrimaryHex = 0xFF2A3441,
+        textSecondaryHex = 0xFF5D6B7A
+    )
+
+    val GLASSMORPHIC = ThemePlugin(
+        id = "plugin_glassmorphic",
+        name = "Glassmorphic",
+        styleMode = ThemeSurfaceStyle.GLASSMORPHIC,
+        isDark = true,
+        isBuiltIn = true,
+        pageBgHex = 0xFF13232B,
+        vaultBgHex = 0xFF0F1D24,
+        blockSurfaceHex = 0xFF1E3642,
+        elevatedSurfaceHex = 0xFF264352,
+        pillMenuSurfaceHex = 0xFF213B48,
+        borderHex = 0xFF4A7B8C,
+        borderStrongHex = 0xFF68A2B5,
+        accentHex = 0xFF62C1C9,
+        accentSoftBgHex = 0xFF1D3E47,
+        textPrimaryHex = 0xFFDCEBEF,
+        textSecondaryHex = 0xFF98B7C2
+    )
+
+    val allBuiltIn: List<ThemePlugin> = listOf(
+        DARK,
+        LIGHT,
+        ORIGINAL,
+        WARM,
+        NEUMORPHIC,
+        GLASSMORPHIC
+    )
+
+    fun findById(id: String): ThemePlugin? = allBuiltIn.firstOrNull { it.id == id }
 }
 
 enum class ObsidianAccentPreset(
@@ -113,10 +271,28 @@ enum class ObsidianAccentPreset(
 
 data class ObsidianThemeConfig(
     val baseTheme: ObsidianBaseTheme = ObsidianBaseTheme.DARK,
+    val activePluginId: String = BuiltInThemePlugins.DARK.id,
+    val installedCustomPlugins: List<ThemePlugin> = emptyList(),
+    val useCustomAccentOverride: Boolean = false,
     val accentPreset: ObsidianAccentPreset = ObsidianAccentPreset.TEMPLATE_CYAN,
     val highContrastBorders: Boolean = false,
     val showFrontmatterHeader: Boolean = false
-)
+) {
+    val allAvailablePlugins: List<ThemePlugin>
+        get() = BuiltInThemePlugins.allBuiltIn + installedCustomPlugins
+
+    fun resolveActivePlugin(): ThemePlugin {
+        allAvailablePlugins.firstOrNull { it.id == activePluginId }?.let { return it }
+        return when (baseTheme) {
+            ObsidianBaseTheme.DARK -> BuiltInThemePlugins.DARK
+            ObsidianBaseTheme.LIGHT -> BuiltInThemePlugins.LIGHT
+            ObsidianBaseTheme.SOURCE_TEMPLATE -> BuiltInThemePlugins.ORIGINAL
+            ObsidianBaseTheme.SEPIA -> BuiltInThemePlugins.WARM
+            ObsidianBaseTheme.NEUMORPHIC -> BuiltInThemePlugins.NEUMORPHIC
+            ObsidianBaseTheme.GLASSMORPHIC -> BuiltInThemePlugins.GLASSMORPHIC
+        }
+    }
+}
 
 data class MenuBarPosition(
     val dockSide: MenuDockSide = MenuDockSide.RIGHT,
